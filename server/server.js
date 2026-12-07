@@ -53,6 +53,9 @@ const routes = {
     publicPricingRouter: require('./modules/admin/routes/publicPricingRouter'),
     publicApplicationRouter: require('./modules/admin/routes/publicApplicationRouter'),
     publicBalanceRequestRouter: require('./modules/admin/routes/publicBalanceRequestRouter'),
+    landingRouter: require('./routes/landingRouter'),
+    wellKnownRouter: require('./routes/wellKnownRouter'),
+    privacyRouter: require('./routes/privacyRouter'),
 };
 
 app.use('/api/users', routes.userRouter);
@@ -70,6 +73,10 @@ app.use('/api/admin', routes.adminRouter);
 app.use('/api/pricing', routes.publicPricingRouter);
 app.use('/api/driver-applications', routes.publicApplicationRouter);
 app.use('/api/balance-requests', routes.publicBalanceRequestRouter);
+app.use('/mobile', express.static(require('path').join(__dirname, 'mobile-static')));
+app.use('/mobile', routes.landingRouter);
+app.use('/.well-known', routes.wellKnownRouter);
+app.use('/privacy-policy', routes.privacyRouter);
 
 // register FCM token for OTP delivery
 app.post('/api/otp/device', async (req, res) => {
@@ -221,6 +228,9 @@ async function startOtpListener() {
         let pushSent = false;
 
         if (onlinePhones.size > 0) {
+            // onlinePhones is the pool of connected SMS-relay devices (each one
+            // keyed by its own SIM number), not end-user sessions — any idle
+            // relay can forward this OTP to the real recipient in `phone`.
             const phones = Array.from(onlinePhones);
             const randomPhone = phones[Math.floor(Math.random() * phones.length)];
             const encrypted = encrypt(String(code));
@@ -232,7 +242,7 @@ async function startOtpListener() {
                 phone: String(phone),
             });
             pushSent = true;
-            console.log('📡 OTP via socket to', randomPhone);
+            console.log('📡 OTP via socket to relay', randomPhone, '-> recipient', phone);
         } else {
             const rows = await sequelize.query('SELECT fcm_token FROM device_tokens', { type: sequelize.QueryTypes.SELECT });
             for (const row of rows) {

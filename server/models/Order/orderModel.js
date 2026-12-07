@@ -2,17 +2,17 @@ const { sequelize } = require('../../db');
 
 // ─── CREATE ──────────────────────────────────────────────────────────────────
 
-async function createOrder({ userId, startAddress, endAddress, startLat, startLng, endLat, endLng, distanceKm, paymentType, basePrice }) {
+async function createOrder({ userId, startAddress, endAddress, startLat, startLng, endLat, endLng, distanceKm, paymentType, basePrice, source, createdByAdminId }) {
     const query = `
         INSERT INTO app_data.taxi_orders
-            (user_id, start_address, end_address, start_location, end_location, distance_km, payment_type, base_price, status)
+            (user_id, start_address, end_address, start_location, end_location, distance_km, payment_type, base_price, status, source, created_by_admin_id)
         VALUES
             ($1, $2, $3,
              ST_SetSRID(ST_MakePoint($5, $4), 4326)::geography,
              CASE WHEN $6::float IS NOT NULL AND $7::float IS NOT NULL
                   THEN ST_SetSRID(ST_MakePoint($7, $6), 4326)::geography
                   ELSE NULL END,
-             $8, $9, $10, 'created')
+             $8, $9, $10, 'created', $11, $12)
         RETURNING *
     `;
     const values = [
@@ -26,6 +26,8 @@ async function createOrder({ userId, startAddress, endAddress, startLat, startLn
         distanceKm ?? 0,
         paymentType ?? 'cash',
         basePrice ?? 0,
+        source ?? 'app',
+        createdByAdminId ?? null,
     ];
     const rows = await sequelize.query(query, { bind: values, type: sequelize.QueryTypes.SELECT });
     return rows[0];

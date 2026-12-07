@@ -424,6 +424,7 @@ on("support:error", {
 | `completed`          | Tamamlandy                        |
 | `cancelled_by_user`  | Ulanyjy ýatyrdy                   |
 | `cancelled_by_driver`| Sürüji ýatyrdy                    |
+| `rejected`           | Admin ret etdi (taksi gözlenmezden öň) |
 
 ## Töleg usullary
 

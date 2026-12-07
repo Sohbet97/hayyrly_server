@@ -1,13 +1,19 @@
 import { useState, useEffect, useRef } from 'react'
-import { Truck, Globe, Banknote, Users, Bell, Check, Plus, MoreHorizontal, Key, Trash2, X } from 'lucide-react'
+import { Truck, Globe, Banknote, Users, Bell, Check, Plus, MoreHorizontal, Key, Trash2, X, Car, ChevronRight, ChevronDown, CornerDownRight } from 'lucide-react'
 import { usePageHeader } from '../components/shell/AdminShell.jsx'
 import { Modal } from '../components/common/Modal.jsx'
 import { useTZ } from '../design/tokens.js'
 import { useApi } from '../api/useApi.js'
 import { listPricing, updatePricing } from '../api/pricing.js'
-import { createCity, deleteCity } from '../api/cities.js'
+import { listCities, createCity, updateCity, deleteCity } from '../api/cities.js'
 import { listTeam, createTeamMember, updateTeamMember, removeTeamMember } from '../api/team.js'
 import { getSettings, updateSettings, getNotifPrefs, updateNotifPrefs } from '../api/settings.js'
+import {
+  listMarkas, createMarka, updateMarka, deleteMarka,
+  createCarModel, updateCarModel, deleteCarModel,
+} from '../api/cars.js'
+import { listServices, createService, updateService, removeService } from '../api/services.js'
+import { mediaUrl } from '../api/client.js'
 import { useT } from '../i18n/useT.js'
 
 const EVENT_LABEL_KEYS = {
@@ -663,7 +669,7 @@ function SecTeam({ t }) {
         </div>
       </Modal>
 
-      <div style={{ border: `1px solid ${TZ.line}`, borderRadius: 12, overflow: 'hidden', background: TZ.surface }}>
+      <div style={{ border: `1px solid ${TZ.line}`, borderRadius: 12, overflow: 'visible', background: TZ.surface }}>
         {team.map((m, i) => (
           <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px',
             borderBottom: i < team.length - 1 ? `1px solid ${TZ.lineSoft}` : 'none', opacity: m.is_active ? 1 : 0.55 }}>
@@ -696,6 +702,548 @@ function SecTeam({ t }) {
         ))}
       </div>
     </div>
+  )
+}
+
+function SecCars({ t }) {
+  const TZ = useTZ()
+  const [subTab, setSubTab] = useState('brands')
+
+  const SUBTABS = [
+    { id: 'brands',   label: t('cars.tabBrands') },
+    { id: 'models',   label: t('cars.tabModels') },
+    { id: 'services', label: t('cars.tabServices') },
+    { id: 'cities',   label: t('cars.tabCities') },
+  ]
+
+  return (
+    <div style={{ maxWidth: 640 }}>
+      <div style={{ display: 'flex', gap: 2, marginBottom: 16 }}>
+        {SUBTABS.map(s => {
+          const on = s.id === subTab
+          return (
+            <button key={s.id} onClick={() => setSubTab(s.id)} type="button"
+              style={{
+                padding: '7px 13px', borderRadius: 8, cursor: 'pointer',
+                fontFamily: TZ.sans, fontSize: 13, fontWeight: on ? 700 : 500,
+                border: on ? `1px solid ${TZ.line}` : '1px solid transparent',
+                background: on ? TZ.surface : 'transparent',
+                color: on ? TZ.ink : TZ.muted,
+              }}>
+              {s.label}
+            </button>
+          )
+        })}
+      </div>
+
+      {subTab === 'brands'   && <SecBrands t={t} />}
+      {subTab === 'models'   && <SecModels t={t} />}
+      {subTab === 'services' && <SecServices t={t} />}
+      {subTab === 'cities'   && <SecCitiesTab t={t} />}
+    </div>
+  )
+}
+
+function SecBrands({ t }) {
+  const TZ = useTZ()
+  const { data, loading, error, reload } = useApi(listMarkas, [])
+  const markas = data?.data ?? []
+
+  const [editing, setEditing] = useState(null) // null = closed, {} = new, {id,...} = edit
+  const [name, setName] = useState('')
+  const [image, setImage] = useState(null)
+  const [busy, setBusy] = useState(false)
+
+  function openCreate() { setEditing({}); setName(''); setImage(null) }
+  function openEdit(m) { setEditing(m); setName(m.name); setImage(null) }
+
+  async function submit(e) {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      const fd = new FormData()
+      fd.append('name', name)
+      if (image) fd.append('image', image)
+      if (editing.id) await updateMarka(editing.id, fd)
+      else await createMarka(fd)
+      setEditing(null)
+      reload()
+    } catch (err) {
+      alert(err.message || t('settings.updateError'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove(m) {
+    if (!confirm(t('cars.confirmDeleteBrand'))) return
+    try {
+      await deleteMarka(m.id)
+      reload()
+    } catch (err) {
+      alert(err.message || t('cars.deleteInUseError'))
+    }
+  }
+
+  if (loading) return <div style={{ fontFamily: TZ.sans, fontSize: 13, color: TZ.muted }}>{t('common.loading')}</div>
+  if (error)   return <div style={{ fontFamily: TZ.sans, fontSize: 13, color: TZ.red }}>{error.message}</div>
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+        <button type="button" onClick={openCreate}
+          style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 14px',
+            border: `1px solid ${TZ.navy}`, borderRadius: 8, background: 'transparent',
+            fontFamily: TZ.sans, fontSize: 12, fontWeight: 600, color: TZ.navy, cursor: 'pointer' }}>
+          <Plus size={13} /> {t('cars.addBrand')}
+        </button>
+      </div>
+
+      <Modal open={!!editing} onClose={() => setEditing(null)}
+        title={editing?.id ? t('cars.editBrand') : t('cars.addBrand')} width={360}
+        as="form" onSubmit={submit}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <input required placeholder={t('cars.brandName')} value={name}
+            onChange={e => setName(e.target.value)}
+            style={{ padding: '8px 10px', borderRadius: 8, border: `1px solid ${TZ.line}`, fontFamily: TZ.sans, fontSize: 13 }} />
+          <div>
+            <label style={{ fontFamily: TZ.sans, fontSize: 11.5, color: TZ.muted, display: 'block', marginBottom: 4 }}>
+              {t('cars.brandImage')}
+            </label>
+            <input type="file" accept="image/*" onChange={e => setImage(e.target.files?.[0] ?? null)}
+              style={{ fontFamily: TZ.sans, fontSize: 12 }} />
+          </div>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
+            <button type="button" onClick={() => setEditing(null)}
+              style={{ padding: '7px 14px', borderRadius: 8, border: `1px solid ${TZ.line}`, background: TZ.surface,
+                fontFamily: TZ.sans, fontSize: 12, fontWeight: 600, color: TZ.body, cursor: 'pointer' }}>{t('common.close')}</button>
+            <button type="submit" disabled={busy}
+              style={{ padding: '7px 14px', borderRadius: 8, border: 0, background: TZ.navy, color: '#fff',
+                fontFamily: TZ.sans, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>{t('settings.save')}</button>
+          </div>
+        </div>
+      </Modal>
+
+      <div style={{ border: `1px solid ${TZ.line}`, borderRadius: 12, overflow: 'hidden', background: TZ.surface }}>
+        {markas.length === 0 && (
+          <div style={{ padding: 16, fontFamily: TZ.sans, fontSize: 13, color: TZ.faint }}>{t('cars.noBrands')}</div>
+        )}
+        {markas.map((m, i) => (
+          <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px',
+            borderBottom: i < markas.length - 1 ? `1px solid ${TZ.lineSoft}` : 'none' }}>
+            {m.image_url ? (
+              <img src={mediaUrl(m.image_url)} alt="" style={{ width: 32, height: 32, borderRadius: 8, objectFit: 'cover', flexShrink: 0 }} />
+            ) : (
+              <div style={{ width: 32, height: 32, borderRadius: 8, background: TZ.surface2, flexShrink: 0 }} />
+            )}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontFamily: TZ.sans, fontSize: 13.5, fontWeight: 700, color: TZ.ink }}>{m.name}</div>
+              <div style={{ fontFamily: TZ.sans, fontSize: 11.5, color: TZ.muted, marginTop: 2 }}>
+                {(m.models ?? []).length} {t('cars.modelsCount')}
+              </div>
+            </div>
+            <button type="button" onClick={() => openEdit(m)}
+              style={{ background: 'none', border: `1px solid ${TZ.line}`, borderRadius: 7, cursor: 'pointer',
+                color: TZ.body, padding: '4px 8px', fontFamily: TZ.sans, fontSize: 11, fontWeight: 600, flexShrink: 0 }}>
+              {t('settings.edit')}
+            </button>
+            <button type="button" onClick={() => remove(m)}
+              style={{ background: 'none', border: 0, cursor: 'pointer', color: TZ.faint, padding: 2, flexShrink: 0 }}>
+              <Trash2 size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function SecModels({ t }) {
+  const TZ = useTZ()
+  const { data, loading, error, reload } = useApi(listMarkas, [])
+  const markas = data?.data ?? []
+  const models = markas.flatMap(m => (m.models ?? []).map(mo => ({ ...mo, marka_name: m.name })))
+
+  const [editing, setEditing] = useState(null)
+  const [name, setName] = useState('')
+  const [markaId, setMarkaId] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  function openCreate() { setEditing({}); setName(''); setMarkaId(markas[0]?.id ?? '') }
+  function openEdit(mo) {
+    const parent = markas.find(m => (m.models ?? []).some(x => x.id === mo.id))
+    setEditing(mo); setName(mo.name); setMarkaId(parent?.id ?? '')
+  }
+
+  async function submit(e) {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      const payload = { name, marka_id: Number(markaId) }
+      if (editing.id) await updateCarModel(editing.id, payload)
+      else await createCarModel(payload)
+      setEditing(null)
+      reload()
+    } catch (err) {
+      alert(err.message || t('settings.updateError'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove(mo) {
+    if (!confirm(t('cars.confirmDeleteModel'))) return
+    try {
+      await deleteCarModel(mo.id)
+      reload()
+    } catch (err) {
+      alert(err.message || t('cars.deleteInUseError'))
+    }
+  }
+
+  if (loading) return <div style={{ fontFamily: TZ.sans, fontSize: 13, color: TZ.muted }}>{t('common.loading')}</div>
+  if (error)   return <div style={{ fontFamily: TZ.sans, fontSize: 13, color: TZ.red }}>{error.message}</div>
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+        <button type="button" onClick={openCreate} disabled={markas.length === 0}
+          style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 14px',
+            border: `1px solid ${TZ.navy}`, borderRadius: 8, background: 'transparent',
+            fontFamily: TZ.sans, fontSize: 12, fontWeight: 600, color: TZ.navy, cursor: 'pointer',
+            opacity: markas.length === 0 ? 0.5 : 1 }}>
+          <Plus size={13} /> {t('cars.addModel')}
+        </button>
+      </div>
+
+      <Modal open={!!editing} onClose={() => setEditing(null)}
+        title={editing?.id ? t('cars.editModel') : t('cars.addModel')} width={360}
+        as="form" onSubmit={submit}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <select required value={markaId} onChange={e => setMarkaId(e.target.value)}
+            style={{ padding: '8px 10px', borderRadius: 8, border: `1px solid ${TZ.line}`, fontFamily: TZ.sans, fontSize: 13 }}>
+            <option value="" disabled>{t('cars.selectBrand')}</option>
+            {markas.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+          </select>
+          <input required placeholder={t('cars.modelName')} value={name}
+            onChange={e => setName(e.target.value)}
+            style={{ padding: '8px 10px', borderRadius: 8, border: `1px solid ${TZ.line}`, fontFamily: TZ.sans, fontSize: 13 }} />
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
+            <button type="button" onClick={() => setEditing(null)}
+              style={{ padding: '7px 14px', borderRadius: 8, border: `1px solid ${TZ.line}`, background: TZ.surface,
+                fontFamily: TZ.sans, fontSize: 12, fontWeight: 600, color: TZ.body, cursor: 'pointer' }}>{t('common.close')}</button>
+            <button type="submit" disabled={busy}
+              style={{ padding: '7px 14px', borderRadius: 8, border: 0, background: TZ.navy, color: '#fff',
+                fontFamily: TZ.sans, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>{t('settings.save')}</button>
+          </div>
+        </div>
+      </Modal>
+
+      <div style={{ border: `1px solid ${TZ.line}`, borderRadius: 12, overflow: 'hidden', background: TZ.surface }}>
+        {models.length === 0 && (
+          <div style={{ padding: 16, fontFamily: TZ.sans, fontSize: 13, color: TZ.faint }}>{t('cars.noModels')}</div>
+        )}
+        {models.map((mo, i) => (
+          <div key={mo.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px',
+            borderBottom: i < models.length - 1 ? `1px solid ${TZ.lineSoft}` : 'none' }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontFamily: TZ.sans, fontSize: 13.5, fontWeight: 700, color: TZ.ink }}>{mo.name}</div>
+              <div style={{ fontFamily: TZ.sans, fontSize: 11.5, color: TZ.muted, marginTop: 2 }}>{mo.marka_name}</div>
+            </div>
+            <button type="button" onClick={() => openEdit(mo)}
+              style={{ background: 'none', border: `1px solid ${TZ.line}`, borderRadius: 7, cursor: 'pointer',
+                color: TZ.body, padding: '4px 8px', fontFamily: TZ.sans, fontSize: 11, fontWeight: 600, flexShrink: 0 }}>
+              {t('settings.edit')}
+            </button>
+            <button type="button" onClick={() => remove(mo)}
+              style={{ background: 'none', border: 0, cursor: 'pointer', color: TZ.faint, padding: 2, flexShrink: 0 }}>
+              <Trash2 size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function SecServices({ t }) {
+  const TZ = useTZ()
+  const { data, loading, error, reload } = useApi(listServices, [])
+  const services = data?.data ?? []
+
+  const emptyForm = { name_tm: '', name_ru: '', name_en: '', emoji: '' }
+  const [editing, setEditing] = useState(null)
+  const [form, setForm] = useState(emptyForm)
+  const [busy, setBusy] = useState(false)
+
+  function openCreate() { setEditing({}); setForm(emptyForm) }
+  function openEdit(s) {
+    setEditing(s)
+    setForm({ name_tm: s.name_tm ?? '', name_ru: s.name_ru ?? '', name_en: s.name_en ?? '', emoji: s.emoji ?? '' })
+  }
+
+  async function submit(e) {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      if (editing.id) await updateService(editing.id, form)
+      else await createService(form)
+      setEditing(null)
+      reload()
+    } catch (err) {
+      alert(err.message || t('settings.updateError'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove(s) {
+    if (!confirm(t('cars.confirmDeleteService'))) return
+    try {
+      await removeService(s.id)
+      reload()
+    } catch (err) {
+      alert(err.message || t('settings.removeError'))
+    }
+  }
+
+  if (loading) return <div style={{ fontFamily: TZ.sans, fontSize: 13, color: TZ.muted }}>{t('common.loading')}</div>
+  if (error)   return <div style={{ fontFamily: TZ.sans, fontSize: 13, color: TZ.red }}>{error.message}</div>
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+        <button type="button" onClick={openCreate}
+          style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 14px',
+            border: `1px solid ${TZ.navy}`, borderRadius: 8, background: 'transparent',
+            fontFamily: TZ.sans, fontSize: 12, fontWeight: 600, color: TZ.navy, cursor: 'pointer' }}>
+          <Plus size={13} /> {t('cars.addService')}
+        </button>
+      </div>
+
+      <Modal open={!!editing} onClose={() => setEditing(null)}
+        title={editing?.id ? t('cars.editService') : t('cars.addService')} width={360}
+        as="form" onSubmit={submit}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <input required placeholder={t('cars.nameTm')} value={form.name_tm}
+            onChange={e => setForm({ ...form, name_tm: e.target.value })}
+            style={{ padding: '8px 10px', borderRadius: 8, border: `1px solid ${TZ.line}`, fontFamily: TZ.sans, fontSize: 13 }} />
+          <input required placeholder={t('cars.nameRu')} value={form.name_ru}
+            onChange={e => setForm({ ...form, name_ru: e.target.value })}
+            style={{ padding: '8px 10px', borderRadius: 8, border: `1px solid ${TZ.line}`, fontFamily: TZ.sans, fontSize: 13 }} />
+          <input required placeholder={t('cars.nameEn')} value={form.name_en}
+            onChange={e => setForm({ ...form, name_en: e.target.value })}
+            style={{ padding: '8px 10px', borderRadius: 8, border: `1px solid ${TZ.line}`, fontFamily: TZ.sans, fontSize: 13 }} />
+          <input placeholder={t('cars.emoji')} value={form.emoji}
+            onChange={e => setForm({ ...form, emoji: e.target.value })}
+            style={{ padding: '8px 10px', borderRadius: 8, border: `1px solid ${TZ.line}`, fontFamily: TZ.sans, fontSize: 13 }} />
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
+            <button type="button" onClick={() => setEditing(null)}
+              style={{ padding: '7px 14px', borderRadius: 8, border: `1px solid ${TZ.line}`, background: TZ.surface,
+                fontFamily: TZ.sans, fontSize: 12, fontWeight: 600, color: TZ.body, cursor: 'pointer' }}>{t('common.close')}</button>
+            <button type="submit" disabled={busy}
+              style={{ padding: '7px 14px', borderRadius: 8, border: 0, background: TZ.navy, color: '#fff',
+                fontFamily: TZ.sans, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>{t('settings.save')}</button>
+          </div>
+        </div>
+      </Modal>
+
+      <div style={{ border: `1px solid ${TZ.line}`, borderRadius: 12, overflow: 'hidden', background: TZ.surface }}>
+        {services.length === 0 && (
+          <div style={{ padding: 16, fontFamily: TZ.sans, fontSize: 13, color: TZ.faint }}>{t('cars.noServices')}</div>
+        )}
+        {services.map((s, i) => (
+          <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px',
+            borderBottom: i < services.length - 1 ? `1px solid ${TZ.lineSoft}` : 'none' }}>
+            <div style={{ fontSize: 18, flexShrink: 0, width: 24, textAlign: 'center' }}>{s.emoji}</div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontFamily: TZ.sans, fontSize: 13.5, fontWeight: 700, color: TZ.ink }}>{s.name_tm}</div>
+              <div style={{ fontFamily: TZ.sans, fontSize: 11.5, color: TZ.muted, marginTop: 2 }}>
+                {s.name_ru} · {s.name_en}
+              </div>
+            </div>
+            <button type="button" onClick={() => openEdit(s)}
+              style={{ background: 'none', border: `1px solid ${TZ.line}`, borderRadius: 7, cursor: 'pointer',
+                color: TZ.body, padding: '4px 8px', fontFamily: TZ.sans, fontSize: 11, fontWeight: 600, flexShrink: 0 }}>
+              {t('settings.edit')}
+            </button>
+            <button type="button" onClick={() => remove(s)}
+              style={{ background: 'none', border: 0, cursor: 'pointer', color: TZ.faint, padding: 2, flexShrink: 0 }}>
+              <Trash2 size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// Flat [{id, parent_id, ...}] -> nested [{...c, children: [...]}]. Cities whose
+// parent_id points at a non-existent (or not-yet-loaded) id are treated as roots.
+function buildCityTree(cities) {
+  const byId = new Map(cities.map(c => [c.id, { ...c, children: [] }]))
+  const roots = []
+  for (const c of byId.values()) {
+    const parent = c.parent_id != null ? byId.get(c.parent_id) : null
+    if (parent) parent.children.push(c)
+    else roots.push(c)
+  }
+  return roots
+}
+
+function SecCitiesTab({ t }) {
+  const TZ = useTZ()
+  const { data, loading, error, reload } = useApi(listCities, [])
+  const cities = data?.data ?? []
+  const tree = buildCityTree(cities)
+
+  const emptyForm = { name_tm: '', name_ru: '', name_en: '', parent_id: '' }
+  const [editing, setEditing] = useState(null)
+  const [form, setForm] = useState(emptyForm)
+  const [busy, setBusy] = useState(false)
+  const [collapsed, setCollapsed] = useState(() => new Set())
+
+  function openCreate(parentId = '') { setEditing({}); setForm({ ...emptyForm, parent_id: parentId }) }
+  function openEdit(c) {
+    setEditing(c)
+    setForm({ name_tm: c.name_tm ?? '', name_ru: c.name_ru ?? '', name_en: c.name_en ?? '', parent_id: c.parent_id ?? '' })
+  }
+  function toggleCollapsed(id) {
+    setCollapsed(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id); else next.add(id)
+      return next
+    })
+  }
+
+  async function submit(e) {
+    e.preventDefault()
+    setBusy(true)
+    try {
+      const payload = { ...form, parent_id: form.parent_id === '' ? null : Number(form.parent_id) }
+      if (editing.id) await updateCity(editing.id, payload)
+      else await createCity(payload)
+      setEditing(null)
+      reload()
+    } catch (err) {
+      alert(err.message || t('settings.updateError'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function remove(c) {
+    if (!confirm(t('cities.confirmDeleteCity'))) return
+    try {
+      await deleteCity(c.id)
+      reload()
+    } catch (err) {
+      alert(err.message || t('cars.deleteInUseError'))
+    }
+  }
+
+  if (loading) return <div style={{ fontFamily: TZ.sans, fontSize: 13, color: TZ.muted }}>{t('common.loading')}</div>
+  if (error)   return <div style={{ fontFamily: TZ.sans, fontSize: 13, color: TZ.red }}>{error.message}</div>
+
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+        <button type="button" onClick={() => openCreate()}
+          style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 14px',
+            border: `1px solid ${TZ.navy}`, borderRadius: 8, background: 'transparent',
+            fontFamily: TZ.sans, fontSize: 12, fontWeight: 600, color: TZ.navy, cursor: 'pointer' }}>
+          <Plus size={13} /> {t('cities.addCity')}
+        </button>
+      </div>
+
+      <Modal open={!!editing} onClose={() => setEditing(null)}
+        title={editing?.id ? t('cities.editCity') : t('cities.addCity')} width={380}
+        as="form" onSubmit={submit}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <input required placeholder={t('settings.regionNameTmPlaceholder')} value={form.name_tm}
+            onChange={e => setForm({ ...form, name_tm: e.target.value })}
+            style={{ padding: '8px 10px', borderRadius: 8, border: `1px solid ${TZ.line}`, fontFamily: TZ.sans, fontSize: 13 }} />
+          <input required placeholder={t('settings.regionNameRuPlaceholder')} value={form.name_ru}
+            onChange={e => setForm({ ...form, name_ru: e.target.value })}
+            style={{ padding: '8px 10px', borderRadius: 8, border: `1px solid ${TZ.line}`, fontFamily: TZ.sans, fontSize: 13 }} />
+          <input required placeholder={t('settings.regionNameEnPlaceholder')} value={form.name_en}
+            onChange={e => setForm({ ...form, name_en: e.target.value })}
+            style={{ padding: '8px 10px', borderRadius: 8, border: `1px solid ${TZ.line}`, fontFamily: TZ.sans, fontSize: 13 }} />
+          <select value={form.parent_id} onChange={e => setForm({ ...form, parent_id: e.target.value })}
+            style={{ padding: '8px 10px', borderRadius: 8, border: `1px solid ${TZ.line}`, fontFamily: TZ.sans, fontSize: 13 }}>
+            <option value="">{t('cities.noParent')}</option>
+            {cities.filter(c => c.id !== editing?.id).map(c => (
+              <option key={c.id} value={c.id}>{c.name_tm}</option>
+            ))}
+          </select>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
+            <button type="button" onClick={() => setEditing(null)}
+              style={{ padding: '7px 14px', borderRadius: 8, border: `1px solid ${TZ.line}`, background: TZ.surface,
+                fontFamily: TZ.sans, fontSize: 12, fontWeight: 600, color: TZ.body, cursor: 'pointer' }}>{t('common.close')}</button>
+            <button type="submit" disabled={busy}
+              style={{ padding: '7px 14px', borderRadius: 8, border: 0, background: TZ.navy, color: '#fff',
+                fontFamily: TZ.sans, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>{t('settings.save')}</button>
+          </div>
+        </div>
+      </Modal>
+
+      <div style={{ border: `1px solid ${TZ.line}`, borderRadius: 12, overflow: 'hidden', background: TZ.surface }}>
+        {tree.length === 0 && (
+          <div style={{ padding: 16, fontFamily: TZ.sans, fontSize: 13, color: TZ.faint }}>{t('cities.noCities')}</div>
+        )}
+        {tree.map((c, i) => (
+          <CityTreeRow key={c.id} node={c} depth={0} isLast={i === tree.length - 1} TZ={TZ} t={t}
+            collapsed={collapsed} onToggleCollapsed={toggleCollapsed}
+            onAddChild={openCreate} onEdit={openEdit} onRemove={remove} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function CityTreeRow({ node, depth, isLast, TZ, t, collapsed, onToggleCollapsed, onAddChild, onEdit, onRemove }) {
+  const hasChildren = node.children.length > 0
+  const isCollapsed = collapsed.has(node.id)
+
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 16px',
+        paddingLeft: 16 + depth * 22,
+        borderBottom: isLast && (isCollapsed || !hasChildren) ? 'none' : `1px solid ${TZ.lineSoft}` }}>
+        {depth > 0 && <CornerDownRight size={13} color={TZ.faint} style={{ flexShrink: 0 }} />}
+        <button type="button" onClick={() => hasChildren && onToggleCollapsed(node.id)}
+          style={{ background: 'none', border: 0, cursor: hasChildren ? 'pointer' : 'default', color: TZ.muted,
+            padding: 0, width: 16, height: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          {hasChildren && (isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />)}
+        </button>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontFamily: TZ.sans, fontSize: 13.5, fontWeight: 700, color: TZ.ink }}>{node.name_tm}</div>
+          <div style={{ fontFamily: TZ.sans, fontSize: 11.5, color: TZ.muted, marginTop: 2 }}>
+            {node.name_ru} · {node.name_en}
+          </div>
+        </div>
+        <button type="button" onClick={() => onAddChild(node.id)} title={t('cities.addSubCity')}
+          style={{ background: 'none', border: `1px solid ${TZ.line}`, borderRadius: 7, cursor: 'pointer',
+            color: TZ.body, padding: '4px 8px', fontFamily: TZ.sans, fontSize: 11, fontWeight: 600, flexShrink: 0,
+            display: 'flex', alignItems: 'center', gap: 4 }}>
+          <Plus size={12} />
+        </button>
+        <button type="button" onClick={() => onEdit(node)}
+          style={{ background: 'none', border: `1px solid ${TZ.line}`, borderRadius: 7, cursor: 'pointer',
+            color: TZ.body, padding: '4px 8px', fontFamily: TZ.sans, fontSize: 11, fontWeight: 600, flexShrink: 0 }}>
+          {t('settings.edit')}
+        </button>
+        <button type="button" onClick={() => onRemove(node)}
+          style={{ background: 'none', border: 0, cursor: 'pointer', color: TZ.faint, padding: 2, flexShrink: 0 }}>
+          <Trash2 size={14} />
+        </button>
+      </div>
+      {hasChildren && !isCollapsed && node.children.map((child, i) => (
+        <CityTreeRow key={child.id} node={child} depth={depth + 1} isLast={isLast && i === node.children.length - 1}
+          TZ={TZ} t={t} collapsed={collapsed} onToggleCollapsed={onToggleCollapsed}
+          onAddChild={onAddChild} onEdit={onEdit} onRemove={onRemove} />
+      ))}
+    </>
   )
 }
 
@@ -803,6 +1351,7 @@ export default function SettingsPage({ shell }) {
     { id: 'locale',  label: t('settings.secLocale'),  Icon: Globe    },
     { id: 'pricing', label: t('settings.secPricing'), Icon: Banknote },
     { id: 'team',    label: t('settings.secTeam'),    Icon: Users    },
+    { id: 'cars',    label: t('settings.secCars'),    Icon: Car      },
     { id: 'notif',   label: t('settings.secNotif'),   Icon: Bell     },
   ]
 
@@ -846,6 +1395,7 @@ export default function SettingsPage({ shell }) {
           {active === 'locale'  && <SecLocale  {...sectionProps} />}
           {active === 'pricing' && <SecPricing t={t} />}
           {active === 'team'    && <SecTeam t={t} />}
+          {active === 'cars'    && <SecCars t={t} />}
           {active === 'notif'   && <SecNotif t={t} />}
         </div>
       </div>

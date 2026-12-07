@@ -47,7 +47,7 @@ This is a Node.js/Express real-time taxi dispatch backend for Turkmenistan (Hayy
 
 **Order lifecycle** (`socket/orderSocket.js`): order status transitions are persisted in `taxi_orders` and logged to `taxi_order_logs` inside a transaction. Waiting price is calculated from the `arrived→on_way` log timestamp gap (3 free minutes, then 0.5 TMT/min). See `files/socket_schema.md` for the full event reference.
 
-**OTP delivery** (`server.js` + `service/push.service.js`): PostgreSQL `LISTEN otp_channel` triggers on new OTP rows. If any phone is online via socket, a randomly-chosen connected device receives the encrypted OTP via socket; otherwise it falls back to FCM push. OTP payload is AES-256-GCM encrypted using `OTP_SECRET`.
+**OTP delivery** (`server.js` + `service/push.service.js`): PostgreSQL `LISTEN otp_channel` triggers on new OTP rows. `onlinePhones` / `device_tokens` track a pool of dedicated SMS-relay devices (each registered under its own SIM number via the `register` socket event), not end-user sessions. A random connected relay is picked and sent the encrypted OTP plus the real recipient's number via socket, so the relay can forward it as an actual SMS; if no relay is connected, FCM push is used to wake one up instead. OTP payload is AES-256-GCM encrypted using `OTP_SECRET`.
 
 **SMS gateway** (`service/smsService.js`): SMS messages are not sent via an HTTP API — they are forwarded as `sms:send` socket events to a connected gateway device in the `sms:gateway` room.
 

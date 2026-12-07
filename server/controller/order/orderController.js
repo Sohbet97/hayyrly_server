@@ -165,7 +165,7 @@ async function updateOrderStatus(req, res) {
 
         const { status, taxiId, waitingPrice, totalPrice } = req.body;
 
-        const allowed = ['accepted', 'arrived', 'on_way', 'completed', 'cancelled_by_user', 'cancelled_by_driver'];
+        const allowed = ['accepted', 'arrived', 'on_way', 'completed', 'cancelled_by_user', 'cancelled_by_driver', 'rejected'];
         if (!status || !allowed.includes(status)) {
             return res.status(400).json({ status: false, message: `status must be one of: ${allowed.join(', ')}` });
         }

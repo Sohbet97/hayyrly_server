@@ -1,4 +1,5 @@
 const TaksiModel = require('../../models/Taksi/taksiModel');
+const logger = require('../../utils/logger');
 
 async function createNewTaksi(req,res) { 
     try {
@@ -39,13 +40,13 @@ async function createNewTaksi(req,res) {
             result
         });
     } catch (error) {
-        console.error('Error create New Taksi: ', error);
+        logger.error('Error create New Taksi', { error: error.message, stack: error.stack });
         return res.status(500).json({
             status: false,
             message: "Internal Server Error"
-        });        
+        });
     }
-    
+
 }
 
 async function getNearbyTaxis(req, res) {

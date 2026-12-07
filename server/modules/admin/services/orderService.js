@@ -1,7 +1,82 @@
-const { sequelize } = require('../../../db');
+const { sequelize, User, CityPricing } = require('../../../db');
 const OrderModel = require('../../../models/Order/orderModel');
+const ApiError = require('../../../exceptions/api-error');
+
+const BASE_PRICE   = parseFloat(process.env.ORDER_BASE_PRICE)   || 10;
+const PRICE_PER_KM = parseFloat(process.env.ORDER_PRICE_PER_KM) || 2.5;
 
 class OrderService {
+    // Same formula as controller/order/orderController.js#getOrderPrice — kept in sync
+    // so a create-order price preview always matches what actually gets charged.
+    static async _computePrice(cityId, distanceKm) {
+        let basePrice = BASE_PRICE;
+        let pricePerKm = PRICE_PER_KM;
+
+        if (cityId) {
+            const pricing = await CityPricing.findOne({ where: { city_id: cityId }, raw: true });
+            if (pricing) {
+                basePrice = parseFloat(pricing.base_price);
+                pricePerKm = parseFloat(pricing.price_per_km);
+            }
+        }
+
+        return Math.round((basePrice + (distanceKm ?? 0) * pricePerKm) * 100) / 100;
+    }
+
+    // Operator-initiated order creation (call-center flow). Resolves/creates the
+    // client, recomputes price server-side (never trusts a client-supplied price),
+    // creates the order via the same OrderModel.createOrder used by the app flow,
+    // and optionally assigns a driver immediately. Dispatch broadcast is the
+    // controller's job (it has access to `io`).
+    static async create(payload, adminId) {
+        const { clientId, clientPhone, clientName, startAddress, endAddress,
+                startLat, startLng, endLat, endLng, distanceKm, cityId,
+                paymentType, taxiId } = payload;
+
+        if (!startAddress || startLat == null || startLng == null || !cityId) {
+            throw ApiError.BadRequest('startAddress, startLat, startLng, cityId are required');
+        }
+        if (!clientId && !(clientPhone && clientName)) {
+            throw ApiError.BadRequest('clientId, or clientPhone + clientName, is required');
+        }
+
+        let user;
+        if (clientId) {
+            user = await User.findByPk(clientId);
+            if (!user || user.role !== 'client') throw ApiError.NotFound('Client not found');
+        } else {
+            user = await User.findOne({ where: { phone: clientPhone } });
+            if (!user) {
+                user = await User.create({ phone: clientPhone, full_name: clientName, role: 'client', city_id: cityId });
+            }
+        }
+        if (user.is_blocked) throw ApiError.NotAllowed('This client has been blocked from placing orders');
+
+        const basePrice = await OrderService._computePrice(cityId, distanceKm);
+
+        let order = await OrderModel.createOrder({
+            userId: user.id,
+            startAddress,
+            endAddress: endAddress ?? null,
+            startLat, startLng,
+            endLat: endLat ?? null,
+            endLng: endLng ?? null,
+            distanceKm: distanceKm ?? 0,
+            paymentType: paymentType ?? 'cash',
+            basePrice,
+            source: 'operator',
+            createdByAdminId: adminId,
+        });
+
+        let assigned = false;
+        if (taxiId) {
+            order = await OrderModel.updateOrderStatus(order.id, 'accepted', { taxiId });
+            assigned = true;
+        }
+
+        return { order, assigned, cityId, user };
+    }
+
     static async getById(orderId) {
         const [row] = await sequelize.query(`
             SELECT

@@ -1,10 +1,11 @@
+import { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, X } from 'lucide-react'
 import { usePageHeader } from '../components/shell/AdminShell.jsx'
 import { StatusPill, Avatar } from '../design/atoms.jsx'
 import { useTZ, STATUS } from '../design/tokens.js'
 import { useApi } from '../api/useApi.js'
-import { getOrder } from '../api/orders.js'
+import { getOrder, rejectOrder } from '../api/orders.js'
 import { useT } from '../i18n/useT.js'
 import { useSelector } from 'react-redux'
 import LiveMap from '../components/map/LiveMap.jsx'
@@ -16,9 +17,23 @@ export default function OrderDetailPage({ shell }) {
   const TZ = useTZ()
   const t = useT()
   const lang = useSelector(state => state.ui.lang)
+  const [rejecting, setRejecting] = useState(false)
 
-  const { data, loading, error } = useApi(() => getOrder(id), [id])
+  const { data, loading, error, reload } = useApi(() => getOrder(id), [id])
   const order = data?.order
+
+  async function reject() {
+    if (!window.confirm(t('common.rejectConfirm'))) return
+    setRejecting(true)
+    try {
+      await rejectOrder(id)
+      reload()
+    } catch (err) {
+      alert(err.message || t('common.rejectError'))
+    } finally {
+      setRejecting(false)
+    }
+  }
 
   const selectedOrder = order ? {
     id: order.id,
@@ -36,12 +51,23 @@ export default function OrderDetailPage({ shell }) {
     title: `${t('orderDetail.title')} #${id}`,
     subtitle: order ? new Date(order.created_at).toLocaleString() : '',
     actions: (
-      <button type="button" onClick={() => navigate('/orders')}
-        style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 12px',
-          border: `1px solid ${TZ.line}`, borderRadius: 8, background: TZ.surface,
-          fontFamily: TZ.sans, fontSize: 12, fontWeight: 600, color: TZ.body, cursor: 'pointer' }}>
-        <ArrowLeft size={13} /> {t('orderDetail.back')}
-      </button>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        {order?.status === 'created' && (
+          <button type="button" onClick={reject} disabled={rejecting}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 12px',
+              border: `1px solid ${TZ.line}`, borderRadius: 8, background: TZ.surface,
+              fontFamily: TZ.sans, fontSize: 12, fontWeight: 600, color: TZ.red, cursor: 'pointer',
+              opacity: rejecting ? 0.5 : 1 }}>
+            <X size={13} /> {t('common.reject')}
+          </button>
+        )}
+        <button type="button" onClick={() => navigate('/orders')}
+          style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 12px',
+            border: `1px solid ${TZ.line}`, borderRadius: 8, background: TZ.surface,
+            fontFamily: TZ.sans, fontSize: 12, fontWeight: 600, color: TZ.body, cursor: 'pointer' }}>
+          <ArrowLeft size={13} /> {t('orderDetail.back')}
+        </button>
+      </div>
     ),
   })
 
@@ -61,6 +87,12 @@ export default function OrderDetailPage({ shell }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 24, flexShrink: 0,
               background: TZ.surface, border: `1px solid ${TZ.line}`, borderRadius: 12, padding: '14px 18px' }}>
               <StatusPill status={order.status} />
+              {order.source === 'operator' && (
+                <span style={{ padding: '3px 9px', borderRadius: 999, background: TZ.surface2,
+                  border: `1px solid ${TZ.line}`, fontFamily: TZ.sans, fontSize: 11, fontWeight: 700, color: TZ.muted }}>
+                  {t('orderDetail.sourceOperator')}
+                </span>
+              )}
 
               <div>
                 <div style={{ fontFamily: TZ.sans, fontSize: 10.5, fontWeight: 700, color: TZ.muted, textTransform: 'uppercase' }}>

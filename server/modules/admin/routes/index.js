@@ -17,6 +17,7 @@ const ApplicationController = require('../controllers/applicationController');
 const SettingsController = require('../controllers/settingsController');
 const CityController = require('../controllers/cityController');
 const CarController = require('../controllers/carController');
+const ServiceController = require('../controllers/serviceController');
 const SosController = require('../controllers/sosController');
 const BalanceRequestController = require('../controllers/balanceRequestController');
 const SupportController = require('../controllers/supportController');
@@ -44,13 +45,28 @@ router.put('/drivers/:userId', ...driverMediaUpload, DriverController.update);
 router.put('/drivers/:userId/status', DriverController.setActive);
 router.post('/drivers/:userId/balance', DriverController.adjustBalance);
 
+const markaImageUpload = uploadFactory({ baseFolder: 'models', fieldName: 'image', maxCount: 1 });
+
 router.get('/cars/markas', CarController.listMarkas);
+router.post('/cars/markas', requireRole('admin'), ...markaImageUpload, CarController.createMarka);
+router.put('/cars/markas/:id', requireRole('admin'), ...markaImageUpload, CarController.updateMarka);
+router.delete('/cars/markas/:id', requireRole('admin'), CarController.deleteMarka);
+
+router.post('/cars/models', requireRole('admin'), CarController.createCarModel);
+router.put('/cars/models/:id', requireRole('admin'), CarController.updateCarModel);
+router.delete('/cars/models/:id', requireRole('admin'), CarController.deleteCarModel);
+
+router.get('/services', ServiceController.list);
+router.post('/services', requireRole('admin'), ServiceController.create);
+router.put('/services/:id', requireRole('admin'), ServiceController.update);
+router.delete('/services/:id', requireRole('admin'), ServiceController.remove);
 
 router.get('/clients', ClientController.list);
 router.get('/clients/:userId/orders', ClientController.getOrders);
 router.put('/clients/:userId/status', ClientController.setBlocked);
 
 router.get('/orders', OrderController.list);
+router.post('/orders', OrderController.create);
 router.get('/orders/:id', OrderController.getById);
 router.get('/orders/:id/messages', MessageController.list); // read-only oversight — order chat is driver↔client only
 router.get('/reports/orders', OrderController.summary);
@@ -61,6 +77,7 @@ router.get('/analytics/peak-hours', OrderController.peakHours);
 
 router.get('/cities', CityController.list);
 router.post('/cities', requireRole('admin'), CityController.create);
+router.put('/cities/:id', requireRole('admin'), CityController.update);
 router.delete('/cities/:id', requireRole('admin'), CityController.remove);
 
 router.get('/transactions', TransactionController.list);

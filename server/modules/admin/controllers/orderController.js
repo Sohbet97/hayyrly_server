@@ -10,6 +10,39 @@ class OrderController {
         } catch (e) { next(e); }
     }
 
+    static async create(req, res, next) {
+        try {
+            const { order, assigned, cityId } = await OrderService.create(req.body, req.admin.id);
+
+            const io = req.app.get('io');
+            if (io) {
+                // Not yet assigned — dispatch to every online taxi in the city, same as
+                // the app-created order flow (socket/orderSocket.js#handleOrderCreate).
+                // start/end location columns on `order` are PostGIS geography (not plain
+                // lat/lng) — broadcast the original request coordinates instead, same as
+                // handleOrderCreate does.
+                if (!assigned) {
+                    io.to(`taxis:city:${cityId}`).emit('order:new', {
+                        orderId:     order.id,
+                        userId:      order.user_id,
+                        startAddress: order.start_address,
+                        endAddress:   order.end_address,
+                        startLat:    req.body.startLat,
+                        startLng:    req.body.startLng,
+                        endLat:      req.body.endLat ?? null,
+                        endLng:      req.body.endLng ?? null,
+                        distanceKm:  order.distance_km,
+                        paymentType: order.payment_type,
+                        basePrice:   order.base_price,
+                    });
+                }
+                io.to('admin:orders').emit('order:new', order);
+            }
+
+            return res.status(201).json({ status: true, order });
+        } catch (e) { next(e); }
+    }
+
     static async list(req, res, next) {
         try {
             const { status, cityId, limit, page } = req.query;
