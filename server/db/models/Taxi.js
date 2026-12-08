@@ -34,6 +34,10 @@ module.exports = (sequelize, DataTypes) => {
                 this.setDataValue('park', value === true || value === 'true' || value === '1' || value === 1);
             },
         },
+        // migrations/017 — which order kinds the driver takes (config/orderTypes.js
+        // WORK_DIRECTIONS) and, for cargo, the vehicle class. DB default {city_rides}.
+        work_directions: { type: DataTypes.ARRAY(DataTypes.TEXT) },
+        vehicle_category: { type: DataTypes.TEXT },
     }, {
         timestamps: false,
     });

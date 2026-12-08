@@ -106,10 +106,14 @@ async function deleteAddress(req, res) {
             });
         }
 
-        const result = await AddressModel.deleteAddress(id);
+        const deleted = await AddressModel.deleteAddress(id, req.user.id);
+        if (!deleted) {
+            return res.status(404).json({ status: false, message: 'Address not found' });
+        }
+        // Kept as an empty array: what this endpoint has always returned.
         return res.status(200).json({
             status: true,
-            result
+            result: []
         });
     } catch (error) {
         console.error('Error delete Address: ', error);

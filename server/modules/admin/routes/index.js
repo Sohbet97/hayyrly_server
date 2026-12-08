@@ -105,6 +105,10 @@ router.put('/driver-applications/:id/approve', ApplicationController.approve);
 router.put('/driver-applications/:id/reject', ApplicationController.reject);
 
 router.get('/pricing', PricingController.list);
+// Per-combination rates (courier / cargo / intercity) — must precede /pricing/:cityId.
+router.get('/pricing/rates', PricingController.listRates);
+router.put('/pricing/rates', requireRole('admin'), PricingController.upsertRate);
+router.delete('/pricing/rates/:id', requireRole('admin'), PricingController.deleteRate);
 router.put('/pricing/:cityId', requireRole('admin'), PricingController.update);
 
 router.get('/team', requireRole('admin'), TeamController.list);

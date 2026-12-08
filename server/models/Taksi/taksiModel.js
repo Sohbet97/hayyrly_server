@@ -18,10 +18,15 @@ async function createNewTaksi({
             isActive,
             avatar,
             carImage,
-            taksiPark
+            taksiPark,
+            workDirections,
+            vehicleCategory,
         } = data;
 
         const row = await Taxi.create({
+            // undefined → DB default {city_rides}
+            ...(workDirections !== undefined && { work_directions: workDirections }),
+            vehicle_category: vehicleCategory ?? null,
             first_name: firstName,
             last_name: lastName,
             phone,
@@ -104,6 +109,8 @@ async function updateTaksi({ taksiId, newData }) {
             autoYear,
             avatar,
             carImage,
+            workDirections,
+            vehicleCategory,
         } = newData;
 
         const fields = {};
@@ -118,6 +125,8 @@ async function updateTaksi({ taksiId, newData }) {
         if (autoYear !== undefined)   fields.auto_year   = autoYear;
         if (avatar !== undefined)     fields.avatar      = avatar;
         if (carImage !== undefined)   fields.auto_image  = carImage;
+        if (workDirections !== undefined)  fields.work_directions  = workDirections;
+        if (vehicleCategory !== undefined) fields.vehicle_category = vehicleCategory;
 
         const [, rows] = await Taxi.update(fields, { where: { id: taksiId }, returning: true });
         return rows[0]?.get({ plain: true }) || null;

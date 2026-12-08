@@ -61,11 +61,10 @@ async function updateAddress(data) {
     }
 }
 
-async function deleteAddress(addressId) {
+// → number of rows deleted (0 when the address doesn't exist or isn't this user's).
+async function deleteAddress(addressId, userId) {
     try {
-        await Address.destroy({ where: { id: addressId } });
-        // Original DELETE had no RETURNING clause, so it always returned an empty array.
-        return [];
+        return await Address.destroy({ where: { id: addressId, user_id: userId } });
     } catch (error) {
         throw error;
 

@@ -36,6 +36,7 @@ db.Address = require('./models/Address')(sequelize, DataTypes);
 // Admin module models (web panel only)
 db.AdminUser = require('../modules/admin/models/AdminUser')(sequelize, DataTypes);
 db.CityPricing = require('../modules/admin/models/CityPricing')(sequelize, DataTypes);
+db.PricingRate = require('../modules/admin/models/PricingRate')(sequelize, DataTypes);
 db.DriverApplication = require('../modules/admin/models/DriverApplication')(sequelize, DataTypes);
 db.BalanceRequest = require('../modules/admin/models/BalanceRequest')(sequelize, DataTypes);
 db.BalanceRequestMessage = require('../modules/admin/models/BalanceRequestMessage')(sequelize, DataTypes);

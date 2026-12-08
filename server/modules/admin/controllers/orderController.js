@@ -1,4 +1,5 @@
 const OrderService = require('../services/orderService');
+const { dispatchOrder } = require('../../../socket/dispatch');
 
 class OrderController {
     static async getById(req, res, next) {
@@ -16,25 +17,12 @@ class OrderController {
 
             const io = req.app.get('io');
             if (io) {
-                // Not yet assigned — dispatch to every online taxi in the city, same as
-                // the app-created order flow (socket/orderSocket.js#handleOrderCreate).
+                // Not yet assigned — dispatch to the city's ride drivers, same as the
+                // app-created order flow (socket/orderSocket.js#handleOrderCreate).
                 // start/end location columns on `order` are PostGIS geography (not plain
-                // lat/lng) — broadcast the original request coordinates instead, same as
-                // handleOrderCreate does.
+                // lat/lng) — broadcast the original request coordinates instead.
                 if (!assigned) {
-                    io.to(`taxis:city:${cityId}`).emit('order:new', {
-                        orderId:     order.id,
-                        userId:      order.user_id,
-                        startAddress: order.start_address,
-                        endAddress:   order.end_address,
-                        startLat:    req.body.startLat,
-                        startLng:    req.body.startLng,
-                        endLat:      req.body.endLat ?? null,
-                        endLng:      req.body.endLng ?? null,
-                        distanceKm:  order.distance_km,
-                        paymentType: order.payment_type,
-                        basePrice:   order.base_price,
-                    });
+                    dispatchOrder(io, { ...order, city_id: order.city_id ?? cityId }, req.body);
                 }
                 io.to('admin:orders').emit('order:new', order);
             }

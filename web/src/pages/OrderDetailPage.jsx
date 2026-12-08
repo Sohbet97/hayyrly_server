@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, X } from 'lucide-react'
+import { ArrowLeft, X, Copy, Check } from 'lucide-react'
 import { usePageHeader } from '../components/shell/AdminShell.jsx'
-import { StatusPill, Avatar } from '../design/atoms.jsx'
+import { StatusPill, Avatar, OrderTypeBadge } from '../design/atoms.jsx'
 import { useTZ, STATUS } from '../design/tokens.js'
 import { useApi } from '../api/useApi.js'
 import { getOrder, rejectOrder } from '../api/orders.js'
@@ -87,6 +87,7 @@ export default function OrderDetailPage({ shell }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 24, flexShrink: 0,
               background: TZ.surface, border: `1px solid ${TZ.line}`, borderRadius: 12, padding: '14px 18px' }}>
               <StatusPill status={order.status} />
+              <OrderTypeBadge order={order} />
               {order.source === 'operator' && (
                 <span style={{ padding: '3px 9px', borderRadius: 999, background: TZ.surface2,
                   border: `1px solid ${TZ.line}`, fontFamily: TZ.sans, fontSize: 11, fontWeight: 700, color: TZ.muted }}>
@@ -155,6 +156,12 @@ export default function OrderDetailPage({ shell }) {
               </div>
 
               <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0, maxWidth: 340 }}>
+                {hasDetails(order) && (
+                  <SectionCard title={t('orderDetail.sectionDetails')} TZ={TZ} style={{ flexShrink: 0, maxHeight: 260, overflowY: 'auto' }}>
+                    <OrderDetails order={order} lang={lang} TZ={TZ} t={t} />
+                  </SectionCard>
+                )}
+
                 <SectionCard title={t('orderDetail.sectionTimeline')} TZ={TZ} style={{ flexShrink: 0, maxHeight: 200, overflowY: 'auto' }}>
                   <Timeline logs={order.logs ?? []} lang={lang} TZ={TZ} t={t} />
                 </SectionCard>
@@ -168,6 +175,86 @@ export default function OrderDetailPage({ shell }) {
         )}
       </div>
     </>
+  )
+}
+
+// Courier / cargo / intercity fields. Plain city rides have none of these.
+function hasDetails(order) {
+  return (order.order_type ?? 'ride') !== 'ride' || (order.service_scope ?? 'city') !== 'city' || !!order.tracking_code
+}
+
+function OrderDetails({ order, lang, TZ, t }) {
+  const [copied, setCopied] = useState(false)
+
+  function copyCode() {
+    navigator.clipboard?.writeText(order.tracking_code).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    }).catch(() => {})
+  }
+
+  const num = (v, unit) => (v == null || v === '' ? null : `${Number(v)} ${unit}`)
+  const route = order.service_scope === 'intercity'
+    ? `${order.origin_city_name ?? `#${order.origin_city_id ?? '—'}`} → ${order.destination_city_name ?? `#${order.destination_city_id ?? '—'}`}`
+    : null
+  const receiver = [order.receiver_name, order.receiver_phone].filter(Boolean)
+
+  const rows = [
+    { l: t('orderDetail.type'), v: <OrderTypeBadge order={order} size="sm" /> },
+    route && { l: t('orderDetail.route'), v: route },
+    order.scheduled_at && {
+      l: t('orderDetail.scheduledAt'),
+      v: new Date(order.scheduled_at).toLocaleString(lang === 'ru' ? 'ru-RU' : undefined),
+    },
+    order.seats_count != null && { l: t('orderDetail.seats'), v: order.seats_count },
+    receiver.length > 0 && {
+      l: t('orderDetail.receiver'),
+      v: (
+        <span>
+          {order.receiver_name && <span>{order.receiver_name}</span>}
+          {order.receiver_phone && (
+            <span style={{ display: 'block', fontFamily: TZ.mono, fontSize: 11.5, color: TZ.muted }}>{order.receiver_phone}</span>
+          )}
+        </span>
+      ),
+    },
+    order.parcel_description && { l: t('orderDetail.parcel'), v: order.parcel_description },
+    num(order.weight_kg, 'kg') && { l: t('orderDetail.weight'), v: num(order.weight_kg, 'kg') },
+    num(order.volume_m3, 'm³') && { l: t('orderDetail.volume'), v: num(order.volume_m3, 'm³') },
+    order.vehicle_category && { l: t('orderDetail.vehicle'), v: t(`orderKind.${order.vehicle_category}`) },
+  ].filter(Boolean)
+
+  return (
+    <div style={{ padding: '4px 14px 10px' }}>
+      {order.tracking_code && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+          margin: '8px 0 6px', padding: '8px 10px', borderRadius: 8, background: TZ.surface2,
+          border: `1px solid ${TZ.lineSoft}` }}>
+          <div>
+            <div style={{ fontFamily: TZ.sans, fontSize: 10, fontWeight: 700, color: TZ.muted,
+              textTransform: 'uppercase', letterSpacing: 0.5 }}>{t('orderDetail.trackingCode')}</div>
+            <div style={{ fontFamily: TZ.mono, fontSize: 16, fontWeight: 700, color: TZ.ink, letterSpacing: 1.5, marginTop: 2 }}>
+              {order.tracking_code}
+            </div>
+          </div>
+          <button type="button" onClick={copyCode} title={t('orderDetail.copy')}
+            style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '5px 9px', borderRadius: 7,
+              border: `1px solid ${TZ.line}`, background: TZ.surface, cursor: 'pointer',
+              fontFamily: TZ.sans, fontSize: 11.5, fontWeight: 600, color: copied ? TZ.green : TZ.body }}>
+            {copied ? <Check size={12} /> : <Copy size={12} />}
+            {copied ? t('orderDetail.copied') : t('orderDetail.copy')}
+          </button>
+        </div>
+      )}
+      {rows.map((r, i) => (
+        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12,
+          padding: '7px 0', borderBottom: i < rows.length - 1 ? `1px solid ${TZ.lineSoft}` : 'none' }}>
+          <span style={{ fontFamily: TZ.sans, fontSize: 12, color: TZ.muted, flexShrink: 0 }}>{r.l}</span>
+          <span style={{ fontFamily: TZ.sans, fontSize: 12.5, fontWeight: 600, color: TZ.ink, textAlign: 'right',
+            overflowWrap: 'anywhere' }}>{r.v}</span>
+        </div>
+      ))}
+    </div>
   )
 }
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Download, Search, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
 import { usePageHeader } from '../components/shell/AdminShell.jsx'
-import { StatusPill, Avatar } from '../design/atoms.jsx'
+import { StatusPill, Avatar, OrderTypeBadge } from '../design/atoms.jsx'
 import { AssignDriverMenu } from '../components/orders/AssignDriverMenu.jsx'
 import { useTZ } from '../design/tokens.js'
 import { useApi } from '../api/useApi.js'
@@ -67,17 +67,18 @@ export default function OrdersPage({ shell }) {
   const TABS = [
     { id: 'all',       label: t('orders.tabAll'),       fn: () => true },
     { id: 'pending',   label: t('orders.tabPending'),   fn: o => o.status === 'created' },
-    { id: 'active',    label: t('orders.tabActive'),    fn: o => ['on_way', 'arrived', 'accepted'].includes(o.status) },
+    { id: 'active',    label: t('orders.tabActive'),    fn: o => ['on_way', 'picked_up', 'arrived', 'accepted'].includes(o.status) },
     { id: 'completed', label: t('orders.tabCompleted'), fn: o => o.status === 'completed' },
     { id: 'cancelled', label: t('orders.tabCancelled'), fn: o => ['cancelled_by_user', 'cancelled_by_driver', 'rejected'].includes(o.status) },
   ]
-  const COLS = [t('orders.colOrder'), t('orders.colClient'), t('orders.colRoute'), t('orders.colDriver'),
+  const COLS = [t('orders.colOrder'), t('orders.colType'), t('orders.colClient'), t('orders.colRoute'), t('orders.colDriver'),
     t('orders.colPrice'), t('orders.colStatus'), t('orders.colTime')]
 
   const tabFn    = TABS.find(t => t.id === tab)?.fn ?? (() => true)
   const filtered = orders.filter(o => {
     const q = search.toLowerCase()
     const ms = !search || String(o.id).includes(q) || (o.client_name ?? '').toLowerCase().includes(q)
+      || (o.tracking_code ?? '').includes(q)
     return tabFn(o) && ms
   })
   const pages = Math.max(1, Math.ceil(filtered.length / PER))
@@ -87,12 +88,15 @@ export default function OrdersPage({ shell }) {
   function goSearch(v) { setSearch(v); setPg(1) }
 
   function exportCsv() {
-    const header = ['ID', t('orders.colClient'), t('orders.csvPhone'), t('orders.csvStart'), t('orders.csvEnd'),
+    const header = ['ID', t('orders.csvType'), t('orders.csvTracking'), t('orders.colClient'), t('orders.csvPhone'), t('orders.csvStart'), t('orders.csvEnd'),
       t('orders.colDriver'), t('orders.colPrice'), t('orders.colStatus'), t('orders.colTime')]
     const rows = filtered.map(o => {
       const driverName = o.driver_id ? `${o.driver_first_name ?? ''} ${o.driver_last_name ?? ''}`.trim() : ''
       return [
-        o.id, o.client_name ?? '', o.client_phone ?? '', o.start_address ?? '', o.end_address ?? '',
+        o.id,
+        [o.order_type ?? 'ride', o.service_scope ?? 'city'].join('/'),
+        o.tracking_code ?? '',
+        o.client_name ?? '', o.client_phone ?? '', o.start_address ?? '', o.end_address ?? '',
         driverName, Number(o.total_price ?? o.base_price ?? 0).toFixed(2), o.status,
         new Date(o.created_at).toLocaleString(),
       ]
@@ -206,6 +210,16 @@ export default function OrdersPage({ shell }) {
                       </td>
 
                       <td style={{ padding: '13px 16px' }}>
+                        <OrderTypeBadge order={o} quietRide size="sm" />
+                        {o.tracking_code && (
+                          <div title={t('orderDetail.trackingCode')}
+                            style={{ fontFamily: TZ.mono, fontSize: 11, color: TZ.muted, marginTop: 4, letterSpacing: 0.5 }}>
+                            {o.tracking_code}
+                          </div>
+                        )}
+                      </td>
+
+                      <td style={{ padding: '13px 16px' }}>
                         <div style={{ fontFamily: TZ.sans, fontSize: 13, fontWeight: 600, color: TZ.ink }}>{o.client_name ?? '—'}</div>
                         <div style={{ fontFamily: TZ.mono, fontSize: 11, color: TZ.muted, marginTop: 2 }}>{o.client_phone}</div>
                       </td>
@@ -271,7 +285,7 @@ export default function OrdersPage({ shell }) {
                   )
                 })}
                 {paged.length === 0 && (
-                  <tr><td colSpan={7} style={{ padding: 24, textAlign: 'center', fontFamily: TZ.sans,
+                  <tr><td colSpan={COLS.length} style={{ padding: 24, textAlign: 'center', fontFamily: TZ.sans,
                     fontSize: 12, color: TZ.faint }}>{t('common.noOrders')}</td></tr>
                 )}
               </tbody>

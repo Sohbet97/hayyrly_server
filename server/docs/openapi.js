@@ -48,7 +48,21 @@ const orderSchema = {
     type: 'object',
     properties: {
         id: { type: 'integer' },
-        status: { type: 'string', enum: ['created', 'accepted', 'arrived', 'on_way', 'completed', 'cancelled_by_user', 'cancelled_by_driver'] },
+        status: { type: 'string', enum: ['created', 'accepted', 'arrived', 'picked_up', 'on_way', 'delivered', 'completed', 'cancelled_by_user', 'cancelled_by_driver'], description: 'picked_up and delivered: courier/cargo only' },
+        order_type: { type: 'string', enum: ['ride', 'courier', 'cargo'] },
+        service_scope: { type: 'string', enum: ['city', 'intercity'] },
+        city_id: { type: 'integer', nullable: true },
+        origin_city_id: { type: 'integer', nullable: true },
+        destination_city_id: { type: 'integer', nullable: true },
+        scheduled_at: { type: 'string', format: 'date-time', nullable: true },
+        seats_count: { type: 'integer', nullable: true },
+        receiver_name: { type: 'string', nullable: true },
+        receiver_phone: { type: 'string', nullable: true },
+        parcel_description: { type: 'string', nullable: true },
+        weight_kg: { type: 'number', nullable: true },
+        volume_m3: { type: 'number', nullable: true },
+        vehicle_category: { type: 'string', enum: ['van', 'small_truck', 'large_truck'], nullable: true },
+        tracking_code: { type: 'string', nullable: true, description: '8 digits; courier/cargo only' },
         payment_type: { type: 'string' },
         base_price: { type: 'number' },
         waiting_price: { type: 'number' },
@@ -61,6 +75,44 @@ const orderSchema = {
         start_lng: { type: 'number' },
         end_lat: { type: 'number', nullable: true },
         end_lng: { type: 'number', nullable: true },
+    },
+};
+
+const driverTripSchema = {
+    type: 'object',
+    properties: {
+        id: { type: 'integer' }, taxi_id: { type: 'integer' },
+        trip_type: { type: 'string', enum: ['passengers', 'parcels'] },
+        origin_city_id: { type: 'integer' }, destination_city_id: { type: 'integer' },
+        origin_city_name: { type: 'string' }, origin_city_name_ru: { type: 'string' },
+        destination_city_name: { type: 'string' }, destination_city_name_ru: { type: 'string' },
+        departure_at: { type: 'string', format: 'date-time' },
+        price: { type: 'number' }, note: { type: 'string', nullable: true },
+        status: { type: 'string', enum: ['open', 'closed', 'cancelled'] },
+        driver_first_name: { type: 'string' }, driver_avatar: { type: 'string', nullable: true },
+        driver_rating: { type: 'number', nullable: true },
+        auto_number: { type: 'string' }, auto_year: { type: 'integer' }, auto_image: { type: 'string', nullable: true },
+        marka_id: { type: 'integer' }, model_id: { type: 'integer' },
+        vehicle_category: { type: 'string', nullable: true },
+        created_at: { type: 'string', format: 'date-time' }, updated_at: { type: 'string', format: 'date-time' },
+    },
+};
+
+const tripResponseSchema = {
+    type: 'object',
+    properties: {
+        id: { type: 'integer' }, trip_id: { type: 'integer' }, user_id: { type: 'integer' },
+        status: { type: 'string', enum: ['pending', 'confirmed', 'declined', 'withdrawn', 'cancelled'] },
+        order_id: { type: 'integer', nullable: true, description: 'Set once confirmed' },
+        seats_count: { type: 'integer' },
+        pickup_address: { type: 'string' }, pickup_lat: { type: 'number' }, pickup_lng: { type: 'number' },
+        dropoff_address: { type: 'string', nullable: true }, dropoff_lat: { type: 'number', nullable: true }, dropoff_lng: { type: 'number', nullable: true },
+        payment_type: { type: 'string' }, note: { type: 'string', nullable: true },
+        receiver_name: { type: 'string', nullable: true }, receiver_phone: { type: 'string', nullable: true },
+        parcel_description: { type: 'string', nullable: true },
+        client_name: { type: 'string', description: 'In /driver-trips/mine only' },
+        client_phone: { type: 'string', description: 'In /driver-trips/mine only' },
+        created_at: { type: 'string', format: 'date-time' },
     },
 };
 
@@ -132,7 +184,23 @@ const pricingSchema = {
         price_per_km: { type: 'number' },
         free_wait_min: { type: 'number' },
         wait_price_min: { type: 'number' },
+        commission_percent: { type: 'number' },
         updated_at: { type: 'string', format: 'date-time' },
+    },
+};
+
+const pricingRateSchema = {
+    type: 'object',
+    properties: {
+        id: { type: 'integer' },
+        city_id: { type: 'integer' },
+        order_type: { type: 'string', enum: ['ride', 'courier', 'cargo'] },
+        service_scope: { type: 'string', enum: ['city', 'intercity'] },
+        vehicle_category: { type: 'string', enum: ['van', 'small_truck', 'large_truck'], nullable: true },
+        base_price: { type: 'number' },
+        price_per_km: { type: 'number' },
+        updated_at: { type: 'string', format: 'date-time' },
+        updated_by: { type: 'integer', nullable: true },
     },
 };
 
@@ -353,7 +421,7 @@ const paths = {
     },
     '/api/users/{id}': {
         get: {
-            tags: ['Users'], summary: 'Get user by id',
+            tags: ['Users'], summary: 'Get user by id — yourself, or someone you have an order with (client ↔ driver)',
             parameters: [param('id', { where: 'path', type: 'integer', required: true })],
             responses: responses({ 200: okEnvelope({ user: { type: 'object' } }), 404: errorEnvelope, 500: errorEnvelope }),
         },
@@ -417,7 +485,7 @@ const paths = {
     '/api/addresses/create': {
         post: {
             tags: ['Addresses'], summary: 'Create address',
-            requestBody: jsonBody({ type: 'object', required: ['userId', 'cityId', 'address'], properties: { userId: { type: 'integer' }, cityId: { type: 'integer' }, address: { type: 'string' }, latitude: { type: 'number' }, longitude: { type: 'number' } } }),
+            requestBody: jsonBody({ type: 'object', required: ['cityId', 'address'], properties: { userId: { type: 'integer', description: 'From the token; if sent, must be your own id (otherwise 403)' }, cityId: { type: 'integer' }, address: { type: 'string' }, latitude: { type: 'number' }, longitude: { type: 'number' } } }),
             responses: responses({ 201: okEnvelope({ message: { type: 'object' } }), 409: errorEnvelope, 500: errorEnvelope }),
         },
     },
@@ -432,7 +500,7 @@ const paths = {
         put: {
             tags: ['Addresses'], summary: 'Update address',
             parameters: [param('id', { where: 'path', type: 'integer', required: true })],
-            requestBody: jsonBody({ type: 'object', required: ['address', 'cityId'], properties: { userId: { type: 'integer' }, address: { type: 'string' }, cityId: { type: 'integer' }, latitude: { type: 'number' }, longitude: { type: 'number' } } }),
+            requestBody: jsonBody({ type: 'object', required: ['address', 'cityId'], properties: { userId: { description: 'From the token; if sent, must be your own id (otherwise 403)', type: 'integer' }, address: { type: 'string' }, cityId: { type: 'integer' }, latitude: { type: 'number' }, longitude: { type: 'number' } } }),
             responses: responses({ 200: { type: 'object', properties: { success: { type: 'boolean' }, data: { type: 'object' } } }, 400: errorEnvelope, 404: errorEnvelope }),
         },
         delete: {
@@ -535,9 +603,9 @@ const paths = {
                             type: 'object',
                             properties: {
                                 firstName: { type: 'string' }, lastName: { type: 'string' }, phone: { type: 'string' },
-                                birthday: { type: 'string', format: 'date' }, userId: { type: 'integer' }, cityId: { type: 'integer' },
+                                birthday: { type: 'string', format: 'date' }, userId: { type: 'integer', description: 'From the token; if sent, must be your own id (otherwise 403)' }, cityId: { type: 'integer' },
                                 autoNumber: { type: 'string' }, markaId: { type: 'integer' }, modelId: { type: 'integer' },
-                                autoYear: { type: 'integer' }, isActive: { type: 'boolean' }, taksiPark: { type: 'string' },
+                                autoYear: { type: 'integer' }, isActive: { type: 'boolean' }, taksiPark: { type: 'string' }, workDirections: { type: 'array', items: { type: 'string', enum: ['city_rides', 'city_courier', 'intercity_passengers', 'intercity_parcels'] }, description: 'Repeated field, comma list or JSON array. Default ["city_rides"]' }, vehicleCategory: { type: 'string', enum: ['van', 'small_truck', 'large_truck'], nullable: true },
                                 avatar: { type: 'string', format: 'binary' }, carImage: { type: 'string', format: 'binary' },
                             },
                         },
@@ -580,7 +648,7 @@ const paths = {
                                 firstName: { type: 'string' }, lastName: { type: 'string' }, phone: { type: 'string' },
                                 birthday: { type: 'string', format: 'date' }, cityId: { type: 'integer' },
                                 autoNumber: { type: 'string' }, markaId: { type: 'integer' }, modelId: { type: 'integer' },
-                                autoYear: { type: 'integer' }, avatar: { type: 'string', format: 'binary' }, carImage: { type: 'string', format: 'binary' },
+                                autoYear: { type: 'integer' }, avatar: { type: 'string', format: 'binary' }, carImage: { type: 'string', format: 'binary' }, workDirections: { type: 'array', items: { type: 'string', enum: ['city_rides', 'city_courier', 'intercity_passengers', 'intercity_parcels'] }, description: 'Repeated field, comma list or JSON array. Default ["city_rides"]' }, vehicleCategory: { type: 'string', enum: ['van', 'small_truck', 'large_truck'], nullable: true },
                             },
                         },
                     },
@@ -633,8 +701,13 @@ const paths = {
     // ── Orders (mobile) ────────────────────────────────────────────────────
     '/api/orders/price': {
         get: {
-            tags: ['Orders'], summary: 'Calculate price for a distance (optionally per-city pricing)',
-            parameters: [param('distanceKm', { required: true, type: 'number' }), param('cityId', { type: 'integer' })],
+            tags: ['Orders'], summary: 'Calculate price for a distance. Without orderType/serviceScope: city ride (pricing_config). Otherwise admin per-km rate for the combination; intercity uses originCityId.',
+            parameters: [
+                param('distanceKm', { required: true, type: 'number' }), param('cityId', { type: 'integer' }),
+                param('orderType', { type: 'string' }), param('serviceScope', { type: 'string' }),
+                param('vehicleCategory', { type: 'string' }),
+                param('originCityId', { type: 'integer' }), param('destinationCityId', { type: 'integer' }),
+            ],
             responses: responses({ 200: okEnvelope({ price: { type: 'number' } }), 400: errorEnvelope }),
         },
     },
@@ -642,14 +715,147 @@ const paths = {
         post: {
             tags: ['Orders'], summary: 'Create order',
             requestBody: jsonBody({
-                type: 'object', required: ['userId', 'startAddress', 'startLat', 'startLng'],
+                type: 'object', required: ['startAddress', 'startLat', 'startLng'],
                 properties: {
-                    userId: { type: 'integer' }, startAddress: { type: 'string' }, endAddress: { type: 'string', nullable: true },
+                    userId: { type: 'integer', description: 'From the token; if sent, must be your own id (otherwise 403)' }, startAddress: { type: 'string' }, endAddress: { type: 'string', nullable: true },
                     startLat: { type: 'number' }, startLng: { type: 'number' }, endLat: { type: 'number', nullable: true }, endLng: { type: 'number', nullable: true },
-                    distanceKm: { type: 'number' }, paymentType: { type: 'string' }, basePrice: { type: 'number' },
+                    distanceKm: { type: 'number' }, paymentType: { type: 'string' }, basePrice: { type: 'number', description: 'Optional — computed server-side when absent' },
+                    cityId: { type: 'integer' },
+                    orderType: { type: 'string', enum: ['ride', 'courier', 'cargo'], default: 'ride' },
+                    serviceScope: { type: 'string', enum: ['city', 'intercity'], default: 'city' },
+                    originCityId: { type: 'integer', description: 'Required for intercity' },
+                    destinationCityId: { type: 'integer', description: 'Required for intercity' },
+                    scheduledAt: { type: 'string', format: 'date-time', description: 'Intercity, optional' },
+                    seatsCount: { type: 'integer', description: 'Intercity ride, optional' },
+                    receiverName: { type: 'string' }, receiverPhone: { type: 'string', description: 'Required for courier' },
+                    parcelDescription: { type: 'string' },
+                    weightKg: { type: 'number', description: 'Required for cargo' }, volumeM3: { type: 'number' },
+                    vehicleCategory: { type: 'string', enum: ['van', 'small_truck', 'large_truck'], description: 'Required for cargo' },
                 },
             }),
             responses: responses({ 201: okEnvelope({ result: orderSchema }), 400: errorEnvelope, 500: errorEnvelope }),
+        },
+    },
+    '/api/parcels/{trackingCode}': {
+        get: {
+            tags: ['Orders'], summary: 'Public parcel status by 8-digit tracking code (no auth, no personal data)',
+            parameters: [param('trackingCode', { where: 'path', type: 'string', required: true })],
+            responses: responses({
+                200: okEnvelope({ result: { type: 'object', properties: {
+                    trackingCode: { type: 'string' }, status: { type: 'string' },
+                    orderType: { type: 'string' }, serviceScope: { type: 'string' },
+                    originCityName: { type: 'string', nullable: true }, destinationCityName: { type: 'string', nullable: true },
+                    scheduledAt: { type: 'string', format: 'date-time', nullable: true },
+                    createdAt: { type: 'string', format: 'date-time' }, updatedAt: { type: 'string', format: 'date-time' },
+                    history: { type: 'array', items: { type: 'object', properties: { status: { type: 'string' }, changed_at: { type: 'string', format: 'date-time' } } } },
+                } } }),
+                400: errorEnvelope, 404: errorEnvelope,
+            }),
+        },
+    },
+    '/api/intercity/trips': {
+        get: {
+            tags: ['Orders'], summary: 'Open scheduled intercity orders (date = Asia/Ashgabat day). Drivers take one with order:accept.',
+            parameters: [
+                param('originCityId', { type: 'integer', required: true }), param('destinationCityId', { type: 'integer' }),
+                param('date', { type: 'string' }), param('orderType', { type: 'string' }),
+                param('limit', { type: 'integer' }), param('page', { type: 'integer' }),
+            ],
+            responses: responses({ 200: okEnvelope({ data: { type: 'array', items: orderSchema }, total: { type: 'integer' } }), 400: errorEnvelope }),
+        },
+    },
+    '/api/intercity/driver-trips': {
+        get: {
+            tags: ['Intercity trips'], summary: 'Open trips posted by drivers that have not left yet, earliest first (date = Asia/Ashgabat day). No driver phone: contact comes with the order once the driver confirms.',
+            parameters: [
+                param('originCityId', { type: 'integer', required: true }), param('destinationCityId', { type: 'integer' }),
+                param('date', { type: 'string' }), param('tripType', { type: 'string' }),
+                param('limit', { type: 'integer' }), param('page', { type: 'integer' }),
+            ],
+            responses: responses({ 200: okEnvelope({ data: { type: 'array', items: driverTripSchema }, total: { type: 'integer' } }), 400: errorEnvelope, 401: errorEnvelope }),
+        },
+        post: {
+            tags: ['Intercity trips'], summary: 'Driver posts a trip. passengers needs the intercity_passengers work direction, parcels needs intercity_parcels. No seat count: the driver decides how many responses to confirm.',
+            requestBody: jsonBody({
+                type: 'object', required: ['originCityId', 'destinationCityId', 'departureAt', 'price'],
+                properties: {
+                    tripType: { type: 'string', enum: ['passengers', 'parcels'], default: 'passengers' },
+                    originCityId: { type: 'integer' }, destinationCityId: { type: 'integer' },
+                    departureAt: { type: 'string', format: 'date-time', description: 'Must be in the future' },
+                    price: { type: 'number', minimum: 0, description: 'Per seat (passengers) or per parcel (parcels)' },
+                    note: { type: 'string' },
+                },
+            }),
+            responses: responses({ 201: okEnvelope({ result: driverTripSchema }), 400: errorEnvelope, 401: errorEnvelope, 403: errorEnvelope }),
+        },
+    },
+    '/api/intercity/driver-trips/mine': {
+        get: {
+            tags: ['Intercity trips'], summary: "The driver's own trips (from yesterday on, or all with includePast=true), each with every response, including the client's name and phone",
+            parameters: [param('includePast', { type: 'boolean' }), param('limit', { type: 'integer' }), param('page', { type: 'integer' })],
+            responses: responses({ 200: okEnvelope({ data: { type: 'array', items: { allOf: [driverTripSchema, { type: 'object', properties: { responses: { type: 'array', items: tripResponseSchema } } }] } } }), 401: errorEnvelope, 403: errorEnvelope }),
+        },
+    },
+    '/api/intercity/driver-trips/{id}/responses': {
+        post: {
+            tags: ['Intercity trips'], summary: "Client responds to an open trip (one live response per client per trip). The driver gets socket trip:response:new and an SMS.",
+            parameters: [param('id', { where: 'path', type: 'integer', required: true })],
+            requestBody: jsonBody({
+                type: 'object', required: ['pickupAddress', 'pickupLat', 'pickupLng'],
+                properties: {
+                    pickupAddress: { type: 'string' }, pickupLat: { type: 'number' }, pickupLng: { type: 'number' },
+                    dropoffAddress: { type: 'string' }, dropoffLat: { type: 'number' }, dropoffLng: { type: 'number' },
+                    seatsCount: { type: 'integer', minimum: 1, maximum: 50, default: 1, description: 'passengers trips' },
+                    paymentType: { type: 'string', enum: ['cash', 'balance'], default: 'cash' },
+                    note: { type: 'string' },
+                    receiverName: { type: 'string', description: 'parcels trips' },
+                    receiverPhone: { type: 'string', description: 'parcels trips — required' },
+                    parcelDescription: { type: 'string', description: 'parcels trips' },
+                },
+            }),
+            responses: responses({ 201: okEnvelope({ result: tripResponseSchema }), 400: errorEnvelope, 401: errorEnvelope, 403: errorEnvelope, 404: errorEnvelope, 409: errorEnvelope }),
+        },
+    },
+    '/api/intercity/driver-trips/{id}/close': {
+        post: {
+            tags: ['Intercity trips'], summary: 'Driver stops taking responses (e.g. the car is full). Pending responses become cancelled (clients get trip:response:cancelled); confirmed orders go ahead.',
+            parameters: [param('id', { where: 'path', type: 'integer', required: true })],
+            responses: responses({ 200: okEnvelope({ result: driverTripSchema }), 401: errorEnvelope, 403: errorEnvelope, 404: errorEnvelope, 409: errorEnvelope }),
+        },
+    },
+    '/api/intercity/driver-trips/{id}/cancel': {
+        post: {
+            tags: ['Intercity trips'], summary: "Driver calls the trip off. Pending responses are cancelled; confirmed orders still 'accepted' end as cancelled_by_driver (order:cancelled, redispatched false). 409 once any confirmed order is under way.",
+            parameters: [param('id', { where: 'path', type: 'integer', required: true })],
+            responses: responses({ 200: okEnvelope({ result: driverTripSchema }), 401: errorEnvelope, 403: errorEnvelope, 404: errorEnvelope, 409: errorEnvelope }),
+        },
+    },
+    '/api/intercity/driver-trips/responses/mine': {
+        get: {
+            tags: ['Intercity trips'], summary: "The client's own responses, newest first, each with its trip",
+            parameters: [param('limit', { type: 'integer' }), param('page', { type: 'integer' })],
+            responses: responses({ 200: okEnvelope({ data: { type: 'array', items: { allOf: [tripResponseSchema, { type: 'object', properties: { trip: driverTripSchema } }] } } }), 401: errorEnvelope }),
+        },
+    },
+    '/api/intercity/driver-trips/responses/{responseId}': {
+        delete: {
+            tags: ['Intercity trips'], summary: 'Client withdraws a pending response (a confirmed one is an order: use order:cancel). The driver gets trip:response:withdrawn.',
+            parameters: [param('responseId', { where: 'path', type: 'integer', required: true })],
+            responses: responses({ 200: okEnvelope({ result: tripResponseSchema }), 401: errorEnvelope, 403: errorEnvelope, 404: errorEnvelope, 409: errorEnvelope }),
+        },
+    },
+    '/api/intercity/driver-trips/responses/{responseId}/confirm': {
+        post: {
+            tags: ['Intercity trips'], summary: "Driver confirms a pending response. Creates an intercity order already 'accepted' by this driver (passengers → ride, price × seats; parcels → courier with tracking code, price), scheduled at the departure time. The client gets trip:response:confirmed with the order and an SMS, then follows it with order:watch.",
+            parameters: [param('responseId', { where: 'path', type: 'integer', required: true })],
+            responses: responses({ 200: okEnvelope({ result: { type: 'object', properties: { response: tripResponseSchema, order: orderSchema } } }), 401: errorEnvelope, 403: errorEnvelope, 404: errorEnvelope, 409: errorEnvelope }),
+        },
+    },
+    '/api/intercity/driver-trips/responses/{responseId}/decline': {
+        post: {
+            tags: ['Intercity trips'], summary: 'Driver declines a pending response. The client gets trip:response:declined.',
+            parameters: [param('responseId', { where: 'path', type: 'integer', required: true })],
+            responses: responses({ 200: okEnvelope({ result: tripResponseSchema }), 401: errorEnvelope, 403: errorEnvelope, 404: errorEnvelope, 409: errorEnvelope }),
         },
     },
     '/api/orders/{id}': {
@@ -661,16 +867,17 @@ const paths = {
     },
     '/api/orders/{id}/status': {
         patch: {
-            tags: ['Orders'], summary: 'Update order status (transactional, appends a status log entry)',
+            tags: ['Orders'], summary: 'Update order status (admin panel only — requires an admin Bearer token; mobile apps use socket events). completed/delivered run the full completion: total, payment, commission, once only.',
+            security: [{ bearerAuth: [] }],
             parameters: [param('id', { where: 'path', type: 'integer', required: true })],
             requestBody: jsonBody({
                 type: 'object', required: ['status'],
                 properties: {
-                    status: { type: 'string', enum: ['accepted', 'arrived', 'on_way', 'completed', 'cancelled_by_user', 'cancelled_by_driver'] },
+                    status: { type: 'string', enum: ['accepted', 'arrived', 'picked_up', 'on_way', 'delivered', 'completed', 'cancelled_by_user', 'cancelled_by_driver', 'rejected'] },
                     taxiId: { type: 'integer' }, waitingPrice: { type: 'number' }, totalPrice: { type: 'number' },
                 },
             }),
-            responses: responses({ 200: okEnvelope({ result: orderSchema }), 400: errorEnvelope, 404: errorEnvelope }),
+            responses: responses({ 200: okEnvelope({ result: orderSchema }), 400: errorEnvelope, 401: errorEnvelope, 404: errorEnvelope, 409: errorEnvelope }),
         },
     },
     '/api/orders/{id}/logs': {
@@ -709,12 +916,13 @@ const paths = {
     },
     '/api/orders/city/{cityId}/active': {
         get: {
-            tags: ['Orders'], summary: 'Active (status=created) orders in a city',
+            tags: ['Orders'], summary: 'Active (status=created) orders in a city, filtered like order:new. With taxiId: that driver\'s work directions and vehicle; without: city rides only. Scheduled intercity orders are excluded.',
             parameters: [
                 param('cityId', { where: 'path', type: 'integer', required: true }),
+                param('taxiId', { type: 'integer' }),
                 param('limit', { type: 'integer' }), param('page', { type: 'integer' }),
             ],
-            responses: responses({ 200: paginated(orderSchema), 400: errorEnvelope }),
+            responses: responses({ 200: paginated(orderSchema), 400: errorEnvelope, 404: errorEnvelope }),
         },
     },
     '/api/orders/{id}/messages': {
@@ -724,9 +932,9 @@ const paths = {
             responses: responses({ 200: okEnvelope({ result: { type: 'array', items: orderMessageSchema } }), 400: errorEnvelope }),
         },
         post: {
-            tags: ['Orders'], summary: 'Send an order chat message (also broadcast via socket chat:message)',
+            tags: ['Orders'], summary: "Send an order chat message (also broadcast via socket chat:message). Only the order's client and its driver. The sender comes from the token: client → sender_id = user id, driver → sender_id = taxi id; senderType/senderId in the body are ignored.",
             parameters: [param('id', { where: 'path', type: 'integer', required: true })],
-            requestBody: jsonBody({ type: 'object', required: ['senderType', 'body'], properties: { senderType: { type: 'string', enum: ['client', 'driver'] }, senderId: { type: 'integer', nullable: true }, body: { type: 'string' } } }),
+            requestBody: jsonBody({ type: 'object', required: ['body'], properties: { body: { type: 'string' } } }),
             responses: responses({ 201: okEnvelope({ result: orderMessageSchema }), 400: errorEnvelope }),
         },
     },
@@ -765,11 +973,11 @@ const paths = {
     // ── SOS ────────────────────────────────────────────────────────────────
     '/api/sos': {
         post: {
-            tags: ['SOS'], summary: 'Trigger an SOS alert (REST fallback; also available via socket sos:trigger). Persists and notifies admins in the admin:sos room.',
+            tags: ['SOS'], summary: 'Trigger an SOS alert (REST fallback; also available via socket sos:trigger). Persists and notifies admins in the admin:sos room. Accepted with or without a token; userId comes from the token (null without one).',
             requestBody: jsonBody({
                 type: 'object', required: ['phone', 'lat', 'lng'],
                 properties: {
-                    orderId: { type: 'integer', nullable: true }, userId: { type: 'integer', nullable: true }, taxiId: { type: 'integer', nullable: true },
+                    orderId: { type: 'integer', nullable: true }, taxiId: { type: 'integer', nullable: true },
                     phone: { type: 'string' }, note: { type: 'string', nullable: true, description: 'free text / category, e.g. emergency, fire, police' },
                     lat: { type: 'number' }, lng: { type: 'number' },
                 },
@@ -782,7 +990,7 @@ const paths = {
     '/api/balance-requests': {
         post: {
             tags: ['Balance Requests'], summary: 'Submit a balance top-up request (optionally with an opening chat message/photo)',
-            requestBody: jsonBody({ type: 'object', required: ['userId'], properties: { userId: { type: 'integer' }, amount: { type: 'number', nullable: true }, message: { type: 'string', nullable: true }, photoUrl: { type: 'string', nullable: true } } }),
+            requestBody: jsonBody({ type: 'object', properties: { userId: { type: 'integer', description: 'From the token; if sent, must be your own id (otherwise 403)' }, amount: { type: 'number', nullable: true }, message: { type: 'string', nullable: true }, photoUrl: { type: 'string', nullable: true } } }),
             responses: responses({ 201: okEnvelope({ result: balanceRequestSchema }), 400: errorEnvelope }),
         },
     },
@@ -800,9 +1008,9 @@ const paths = {
             responses: responses({ 200: okEnvelope({ result: { type: 'array', items: balanceRequestMessageSchema } }), 404: errorEnvelope }),
         },
         post: {
-            tags: ['Balance Requests'], summary: 'Send a chat message on a balance request (client/taxi side)',
+            tags: ['Balance Requests'], summary: 'Send a chat message on your own balance request (client/taxi side)',
             parameters: [param('id', { where: 'path', type: 'integer', required: true })],
-            requestBody: jsonBody({ type: 'object', required: ['senderType', 'senderId'], properties: { senderType: { type: 'string', enum: ['user', 'taxi'] }, senderId: { type: 'integer' }, message: { type: 'string', nullable: true }, photoUrl: { type: 'string', nullable: true } } }),
+            requestBody: jsonBody({ type: 'object', properties: { senderType: { type: 'string', enum: ['user', 'taxi'], default: 'user', description: "Sender comes from the token: 'user' → your user id, 'taxi' → your taxi id (drivers only). senderId is ignored." }, message: { type: 'string', nullable: true }, photoUrl: { type: 'string', nullable: true } } }),
             responses: responses({ 201: okEnvelope({ result: balanceRequestMessageSchema }), 400: errorEnvelope, 404: errorEnvelope }),
         },
     },
@@ -811,7 +1019,7 @@ const paths = {
     '/api/support/messages': {
         post: {
             tags: ['Support'], summary: 'Send a message to admin support (one continuous thread per user)',
-            requestBody: jsonBody({ type: 'object', required: ['userId'], properties: { userId: { type: 'integer' }, message: { type: 'string', nullable: true }, photoUrl: { type: 'string', nullable: true } } }),
+            requestBody: jsonBody({ type: 'object', properties: { userId: { type: 'integer', description: 'From the token; if sent, must be your own id (otherwise 403)' }, message: { type: 'string', nullable: true }, photoUrl: { type: 'string', nullable: true } } }),
             responses: responses({ 201: okEnvelope({ result: supportMessageSchema }), 400: errorEnvelope, 500: errorEnvelope }),
         },
     },
@@ -861,9 +1069,9 @@ const paths = {
         post: {
             tags: ['Public'], summary: 'Submit a driver signup application',
             requestBody: jsonBody({
-                type: 'object', required: ['userId', 'firstName', 'lastName', 'phone'],
+                type: 'object', required: ['firstName', 'lastName', 'phone'],
                 properties: {
-                    userId: { type: 'integer' }, cityId: { type: 'integer', nullable: true }, firstName: { type: 'string' }, lastName: { type: 'string' },
+                    userId: { type: 'integer', description: 'From the token; if sent, must be your own id (otherwise 403)' }, cityId: { type: 'integer', nullable: true }, firstName: { type: 'string' }, lastName: { type: 'string' },
                     phone: { type: 'string' }, birthday: { type: 'string', format: 'date', nullable: true }, autoNumber: { type: 'string', nullable: true },
                     markaId: { type: 'integer', nullable: true }, modelId: { type: 'integer', nullable: true }, autoYear: { type: 'integer', nullable: true },
                     licensePhoto: { type: 'string', nullable: true }, carImage: { type: 'string', nullable: true }, park: { type: 'string', nullable: true },
@@ -1225,8 +1433,37 @@ const paths = {
         put: {
             tags: ['Admin · Pricing'], summary: 'Update pricing config for a city (admin role only)', security: bearerAuth,
             parameters: [param('cityId', { where: 'path', type: 'integer', required: true })],
-            requestBody: jsonBody({ type: 'object', required: ['base_price', 'price_per_km', 'free_wait_min', 'wait_price_min'], properties: { base_price: { type: 'number' }, price_per_km: { type: 'number' }, free_wait_min: { type: 'number' }, wait_price_min: { type: 'number' } } }),
+            requestBody: jsonBody({ type: 'object', required: ['base_price', 'price_per_km', 'free_wait_min', 'wait_price_min', 'commission_percent'], properties: { base_price: { type: 'number' }, price_per_km: { type: 'number' }, free_wait_min: { type: 'number' }, wait_price_min: { type: 'number' }, commission_percent: { type: 'number', minimum: 0, maximum: 100 } } }),
             responses: responses({ 200: okEnvelope({ result: pricingSchema }), 400: errorEnvelope, 401: errorEnvelope, 403: errorEnvelope }),
+        },
+    },
+    '/api/admin/pricing/rates': {
+        get: {
+            tags: ['Admin · Pricing'], summary: 'List courier / cargo / intercity rates (city rides use /api/admin/pricing)', security: bearerAuth,
+            parameters: [param('cityId', { type: 'integer' })],
+            responses: responses({ 200: okEnvelope({ data: { type: 'array', items: pricingRateSchema } }), 401: errorEnvelope }),
+        },
+        put: {
+            tags: ['Admin · Pricing'], summary: 'Create or update a rate, keyed by city × order_type × service_scope × vehicle_category (admin role only). ride/city is refused. vehicle_category applies to cargo only; a cargo row without one is that city/scope fallback. Price = base_price + km × price_per_km.', security: bearerAuth,
+            requestBody: jsonBody({
+                type: 'object', required: ['city_id', 'order_type', 'service_scope', 'price_per_km'],
+                properties: {
+                    city_id: { type: 'integer' },
+                    order_type: { type: 'string', enum: ['ride', 'courier', 'cargo'] },
+                    service_scope: { type: 'string', enum: ['city', 'intercity'] },
+                    vehicle_category: { type: 'string', enum: ['van', 'small_truck', 'large_truck'], nullable: true },
+                    base_price: { type: 'number', minimum: 0, default: 0 },
+                    price_per_km: { type: 'number', minimum: 0 },
+                },
+            }),
+            responses: responses({ 200: okEnvelope({ result: pricingRateSchema }), 400: errorEnvelope, 401: errorEnvelope, 403: errorEnvelope, 404: errorEnvelope }),
+        },
+    },
+    '/api/admin/pricing/rates/{id}': {
+        delete: {
+            tags: ['Admin · Pricing'], summary: 'Delete a rate (admin role only); that combination falls back to the city ride price', security: bearerAuth,
+            parameters: [param('id', { where: 'path', type: 'integer', required: true })],
+            responses: responses({ 200: okEnvelope({ result: pricingRateSchema }), 401: errorEnvelope, 403: errorEnvelope, 404: errorEnvelope }),
         },
     },
 
@@ -1257,25 +1494,57 @@ const paths = {
     },
 };
 
+// ── Auth on the mobile API ────────────────────────────────────────────────────
+// Every /api/* operation outside /api/admin needs the mobile token (appBearer) unless
+// listed as public or admin-only below. Kept here, next to the routers' rules, instead
+// of on each operation.
+const PUBLIC_OPS = new Set([
+    'post /api/users/sendCode', 'post /api/users/verifyOtp',
+    'get /api/cities', 'get /api/cars', 'get /api/cars/model', 'get /api/services',
+    'get /api/orders/price', 'get /api/parcels/{trackingCode}', 'get /api/pricing/{cityId}',
+    'get /api/map/location/name', 'post /api/otp/device', 'get /api/ping', 'get /api/route',
+]);
+const OPTIONAL_OPS = new Set(['post /api/sos']);
+const ADMIN_OPS = new Set([
+    'post /api/users/createNew', 'post /api/balance/{id}/add', 'post /api/balance/{id}/remove',
+    'patch /api/orders/{id}/status',
+]);
+for (const [path, item] of Object.entries(paths)) {
+    if (path.startsWith('/api/admin')) continue;
+    for (const [method, op] of Object.entries(item)) {
+        const key = `${method} ${path}`;
+        const adminMutation = /^\/api\/(cars|services|cities)/.test(path) && method !== 'get';
+        if (PUBLIC_OPS.has(key)) continue;
+        if (OPTIONAL_OPS.has(key)) { op.security = [{}, { appBearer: [] }]; continue; }
+        if (ADMIN_OPS.has(key) || adminMutation) { op.security = bearerAuth; continue; }
+        op.security = [{ appBearer: [] }];
+        op.responses = { ...responses({ 401: errorEnvelope, 403: errorEnvelope }), ...op.responses };
+    }
+}
+
 module.exports = {
     openapi: '3.0.3',
     info: {
         title: 'Hayyrly Taxi API',
         version: '1.0.0',
         description:
-            'Mobile-facing REST API (no auth on most endpoints — see server/CLAUDE.md) plus the ' +
-            '/api/admin/* web-panel API (Bearer JWT with a "typ":"admin" claim, obtained via /api/admin/auth/login).',
+            'Mobile-facing REST API plus the /api/admin/* web-panel API.\n\n' +
+            '**Mobile auth (appBearer):** `Authorization: Bearer <token>` with the token from POST /api/users/verifyOtp ' +
+            '(30 days). Each user only reaches their own data; ids in paths/bodies that are not the caller\'s get 403. ' +
+            'The socket takes the same token: `io(url, { auth: { token } })`.\n\n' +
+            '**Admin auth (bearerAuth):** JWT with a "typ":"admin" claim, from /api/admin/auth/login.',
     },
     servers: [{ url: '/', description: 'Current host' }],
     components: {
         securitySchemes: {
-            bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+            bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'Admin panel token (/api/admin/auth/login)' },
+            appBearer:  { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'Mobile app token (/api/users/verifyOtp)' },
         },
     },
     tags: [
         { name: 'Users' }, { name: 'Auth' }, { name: 'Cities' }, { name: 'Addresses' },
         { name: 'Cars' }, { name: 'Services' }, { name: 'Taksi' }, { name: 'Balance' },
-        { name: 'Orders' }, { name: 'Map' }, { name: 'SOS' }, { name: 'Balance Requests' },
+        { name: 'Orders' }, { name: 'Intercity trips' }, { name: 'Map' }, { name: 'SOS' }, { name: 'Balance Requests' },
         { name: 'Support' }, { name: 'Misc' }, { name: 'Public' },
         { name: 'Admin · Auth' }, { name: 'Admin · Drivers' }, { name: 'Admin · Clients' },
         { name: 'Admin · Cities' }, { name: 'Admin · Orders' },

@@ -1,10 +1,10 @@
 import { useState, useEffect, useRef } from 'react'
-import { Truck, Globe, Banknote, Users, Bell, Check, Plus, MoreHorizontal, Key, Trash2, X, Car, ChevronRight, ChevronDown, CornerDownRight } from 'lucide-react'
+import { Truck, Globe, Banknote, Users, Bell, Check, Plus, MoreHorizontal, Key, Trash2, X, Car, ChevronRight, ChevronDown, CornerDownRight, Package } from 'lucide-react'
 import { usePageHeader } from '../components/shell/AdminShell.jsx'
 import { Modal } from '../components/common/Modal.jsx'
 import { useTZ } from '../design/tokens.js'
 import { useApi } from '../api/useApi.js'
-import { listPricing, updatePricing } from '../api/pricing.js'
+import { listPricing, updatePricing, listPricingRates, savePricingRate, deletePricingRate } from '../api/pricing.js'
 import { listCities, createCity, updateCity, deleteCity } from '../api/cities.js'
 import { listTeam, createTeamMember, updateTeamMember, removeTeamMember } from '../api/team.js'
 import { getSettings, updateSettings, getNotifPrefs, updateNotifPrefs } from '../api/settings.js'
@@ -1335,6 +1335,243 @@ function SecNotif({ t }) {
   )
 }
 
+// ── Courier / cargo / intercity rates ─────────────────────────────────────
+// Every combination the server prices from pricing_rates (ride/city lives in
+// SecPricing). Rows without a rate show what the server falls back to — same
+// order as server/service/pricingService.js: cargo "any vehicle" row → city ride
+// pricing → server default.
+
+const RATE_COMBOS = [
+  { order_type: 'courier', service_scope: 'city',      vehicle_category: null },
+  { order_type: 'cargo',   service_scope: 'city',      vehicle_category: null },
+  { order_type: 'cargo',   service_scope: 'city',      vehicle_category: 'van' },
+  { order_type: 'cargo',   service_scope: 'city',      vehicle_category: 'small_truck' },
+  { order_type: 'cargo',   service_scope: 'city',      vehicle_category: 'large_truck' },
+  { order_type: 'ride',    service_scope: 'intercity', vehicle_category: null },
+  { order_type: 'courier', service_scope: 'intercity', vehicle_category: null },
+  { order_type: 'cargo',   service_scope: 'intercity', vehicle_category: null },
+  { order_type: 'cargo',   service_scope: 'intercity', vehicle_category: 'van' },
+  { order_type: 'cargo',   service_scope: 'intercity', vehicle_category: 'small_truck' },
+  { order_type: 'cargo',   service_scope: 'intercity', vehicle_category: 'large_truck' },
+]
+
+
+const comboKey = (r) => `${r.order_type}:${r.service_scope}:${r.vehicle_category ?? ''}`
+
+function SecRates({ t }) {
+  const TZ = useTZ()
+  const { data: citiesData, loading: citiesLoading, error: citiesError } = useApi(listPricing, [])
+  const cities = citiesData?.data ?? []
+
+  const [cityId, setCityId] = useState(null)
+  useEffect(() => {
+    if (cityId == null && cities.length) setCityId(cities[0].id)
+  }, [cities, cityId])
+
+  const { data: ratesData, loading: ratesLoading, error: ratesError, reload } =
+    useApi(() => (cityId ? listPricingRates(cityId) : Promise.resolve({ data: [] })), [cityId])
+
+  const [editing, setEditing] = useState(null) // comboKey
+  const [form,    setForm]    = useState({ base_price: 0, price_per_km: 0 })
+  const [saving,  setSaving]  = useState(false)
+  const [saved,   setSaved]   = useState(null)
+  const [removing, setRemoving] = useState(null)
+
+  const city = cities.find(c => c.id === cityId)
+  const rates = new Map((ratesData?.data ?? []).map(r => [comboKey(r), r]))
+
+  // What the server uses for a combo with no rate row of its own.
+  function fallbackFor(combo) {
+    if (combo.order_type === 'cargo' && combo.vehicle_category) {
+      const any = rates.get(comboKey({ ...combo, vehicle_category: null }))
+      if (any) return { base: Number(any.base_price), perKm: Number(any.price_per_km), label: t('settings.rateFallbackCargo') }
+    }
+    if (city?.pricing) {
+      return { base: Number(city.pricing.base_price), perKm: Number(city.pricing.price_per_km), label: t('settings.rateFallbackRide') }
+    }
+    return { base: null, perKm: null, label: t('settings.rateFallbackDefault') }
+  }
+
+  function startEdit(combo, rate) {
+    setEditing(comboKey(combo))
+    setForm(rate
+      ? { base_price: Number(rate.base_price), price_per_km: Number(rate.price_per_km) }
+      : { base_price: 0, price_per_km: city?.pricing ? Number(city.pricing.price_per_km) : 0 })
+  }
+
+  async function save(combo) {
+    const base = Number(form.base_price)
+    const perKm = Number(form.price_per_km)
+    if (!(base >= 0) || !(perKm >= 0)) return alert(t('settings.rateInvalid'))
+    setSaving(true)
+    try {
+      await savePricingRate({ city_id: cityId, ...combo, base_price: base, price_per_km: perKm })
+      setSaved(comboKey(combo))
+      setEditing(null)
+      reload()
+      setTimeout(() => setSaved(null), 2000)
+    } catch (err) {
+      alert(err.message || t('settings.saveError'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function remove(rate) {
+    if (!confirm(t('settings.rateRemoveConfirm'))) return
+    setRemoving(rate.id)
+    try {
+      await deletePricingRate(rate.id)
+      reload()
+    } catch (err) {
+      alert(err.message || t('settings.rateRemoveError'))
+    } finally {
+      setRemoving(null)
+    }
+  }
+
+  if (citiesLoading) return <div style={{ fontFamily: TZ.sans, fontSize: 13, color: TZ.muted }}>{t('common.loading')}</div>
+  if (citiesError)   return <div style={{ fontFamily: TZ.sans, fontSize: 13, color: TZ.red }}>{citiesError.message}</div>
+  if (!cities.length) return <div style={{ fontFamily: TZ.sans, fontSize: 13, color: TZ.muted }}>{t('settings.noCities')}</div>
+
+  const th = { fontFamily: TZ.sans, fontSize: 10.5, fontWeight: 700, color: TZ.muted, textTransform: 'uppercase',
+    letterSpacing: 0.5, textAlign: 'left', padding: '10px 12px', background: TZ.surface2,
+    borderBottom: `1px solid ${TZ.line}`, whiteSpace: 'nowrap' }
+  const td = { fontFamily: TZ.sans, fontSize: 13, color: TZ.ink, padding: '10px 12px',
+    borderBottom: `1px solid ${TZ.lineSoft}`, verticalAlign: 'middle' }
+  const num = { ...td, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }
+  const input = { width: 84, padding: '6px 8px', borderRadius: 7, border: `1.5px solid ${TZ.line}`,
+    fontFamily: TZ.sans, fontSize: 13, color: TZ.ink, outline: 'none', textAlign: 'right', boxSizing: 'border-box' }
+  const btn = { padding: '5px 10px', borderRadius: 7, border: `1px solid ${TZ.line}`, background: TZ.surface,
+    fontFamily: TZ.sans, fontSize: 12, fontWeight: 600, color: TZ.body, cursor: 'pointer' }
+  const btnPrimary = { ...btn, border: 0, background: TZ.navy, color: '#fff', fontWeight: 700 }
+
+  return (
+    <div style={{ maxWidth: 900 }}>
+      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 24, marginBottom: 16 }}>
+        <div>
+          <div style={{ fontFamily: TZ.sans, fontSize: 15, fontWeight: 700, color: TZ.ink }}>{t('settings.ratesTitle')}</div>
+          <div style={{ fontFamily: TZ.sans, fontSize: 12, color: TZ.muted, marginTop: 2, maxWidth: 560 }}>{t('settings.ratesSubtitle')}</div>
+        </div>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: TZ.sans, fontSize: 12.5,
+          fontWeight: 600, color: TZ.body, flexShrink: 0 }}>
+          {t('settings.ratesCity')}
+          <select value={cityId ?? ''} onChange={e => { setEditing(null); setCityId(Number(e.target.value)) }}
+            style={{ padding: '8px 10px', borderRadius: 8, border: `1px solid ${TZ.line}`, background: TZ.surface,
+              fontFamily: TZ.sans, fontSize: 13, color: TZ.ink }}>
+            {cities.map(c => <option key={c.id} value={c.id}>{c.name_tm}</option>)}
+          </select>
+        </label>
+      </div>
+
+      {ratesError && (
+        <div style={{ fontFamily: TZ.sans, fontSize: 13, color: TZ.red, marginBottom: 12 }}>{ratesError.message}</div>
+      )}
+
+      <div style={{ border: `1px solid ${TZ.line}`, borderRadius: 12, overflow: 'hidden', background: TZ.surface,
+        opacity: ratesLoading ? 0.6 : 1, transition: 'opacity 0.15s' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead>
+            <tr>
+              <th style={th}>{t('settings.ratesColScope')}</th>
+              <th style={th}>{t('settings.ratesColType')}</th>
+              <th style={th}>{t('settings.ratesColVehicle')}</th>
+              <th style={{ ...th, textAlign: 'right' }}>{t('settings.fieldBasePrice')} (TMT)</th>
+              <th style={{ ...th, textAlign: 'right' }}>{t('settings.fieldPerKm')} (TMT)</th>
+              <th style={{ ...th, textAlign: 'right' }}>{t('settings.ratesColExample')}</th>
+              <th style={th} />
+            </tr>
+          </thead>
+          <tbody>
+            {RATE_COMBOS.map((combo, i) => {
+              const key  = comboKey(combo)
+              const rate = rates.get(key)
+              const fb   = rate ? null : fallbackFor(combo)
+              const base  = rate ? Number(rate.base_price)   : fb.base
+              const perKm = rate ? Number(rate.price_per_km) : fb.perKm
+              const isEditing = editing === key
+              const newScope = i === 0 || RATE_COMBOS[i - 1].service_scope !== combo.service_scope
+              const muted = !rate && !isEditing
+
+              return (
+                <tr key={key} style={{ borderTop: newScope && i > 0 ? `2px solid ${TZ.line}` : undefined }}>
+                  <td style={{ ...td, fontWeight: 700, color: newScope ? TZ.ink : 'transparent' }}>
+                    {t(`orderKind.${combo.service_scope}`)}
+                  </td>
+                  <td style={td}>{t(`orderKind.${combo.order_type}`)}</td>
+                  <td style={{ ...td, color: combo.vehicle_category ? TZ.ink : TZ.muted }}>
+                    {combo.order_type === 'cargo'
+                      ? (combo.vehicle_category ? t(`orderKind.${combo.vehicle_category}`) : t('orderKind.vehicleAny'))
+                      : '—'}
+                  </td>
+
+                  {isEditing ? (
+                    <>
+                      <td style={num}>
+                        <input type="number" min="0" step="0.5" value={form.base_price} style={input} autoFocus
+                          onChange={e => setForm({ ...form, base_price: e.target.value })} />
+                      </td>
+                      <td style={num}>
+                        <input type="number" min="0" step="0.1" value={form.price_per_km} style={input}
+                          onChange={e => setForm({ ...form, price_per_km: e.target.value })}
+                          onKeyDown={e => { if (e.key === 'Enter') save(combo) }} />
+                      </td>
+                      <td style={{ ...num, color: TZ.muted }}>
+                        {(Number(form.base_price) + Number(form.price_per_km) * 10 || 0).toFixed(2)}
+                      </td>
+                      <td style={{ ...td, whiteSpace: 'nowrap', textAlign: 'right' }}>
+                        <div style={{ display: 'inline-flex', gap: 6 }}>
+                          <button type="button" onClick={() => setEditing(null)} disabled={saving} style={btn}><X size={12} /></button>
+                          <button type="button" onClick={() => save(combo)} disabled={saving} style={btnPrimary}><Check size={12} /></button>
+                        </div>
+                      </td>
+                    </>
+                  ) : (
+                    <>
+                      <td style={{ ...num, color: muted ? TZ.faint : TZ.ink }}>{base != null ? base.toFixed(2) : '—'}</td>
+                      <td style={{ ...num, color: muted ? TZ.faint : TZ.ink, fontWeight: rate ? 700 : 400 }}>
+                        {perKm != null ? perKm.toFixed(2) : '—'}
+                      </td>
+                      <td style={{ ...num, color: muted ? TZ.faint : TZ.body }}>
+                        {base != null && perKm != null ? (base + perKm * 10).toFixed(2) : '—'}
+                      </td>
+                      <td style={{ ...td, whiteSpace: 'nowrap', textAlign: 'right' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          {saved === key && <SavedBadge t={t} />}
+                          {!rate && (
+                            <span title={fb.label} style={{ fontFamily: TZ.sans, fontSize: 11, color: TZ.faint,
+                              maxWidth: 170, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {fb.label}
+                            </span>
+                          )}
+                          <button type="button" onClick={() => startEdit(combo, rate)} style={btn}>
+                            {rate ? t('settings.edit') : t('settings.rateSet')}
+                          </button>
+                          {rate && (
+                            <button type="button" onClick={() => remove(rate)} disabled={removing === rate.id}
+                              style={{ ...btn, padding: '5px 8px', color: TZ.red, opacity: removing === rate.id ? 0.6 : 1 }}>
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </>
+                  )}
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div style={{ marginTop: 12, background: TZ.amberSoft, borderRadius: 8, padding: '8px 12px',
+        fontFamily: TZ.sans, fontSize: 12, fontWeight: 600, color: TZ.amber }}>
+        {t('settings.pricingWarning')}
+      </div>
+    </div>
+  )
+}
+
 // ── Page ───────────────────────────────────────────────────────────────────
 
 export default function SettingsPage({ shell }) {
@@ -1350,6 +1587,7 @@ export default function SettingsPage({ shell }) {
     { id: 'company', label: t('settings.secCompany'), Icon: Truck    },
     { id: 'locale',  label: t('settings.secLocale'),  Icon: Globe    },
     { id: 'pricing', label: t('settings.secPricing'), Icon: Banknote },
+    { id: 'rates',   label: t('settings.secRates'),   Icon: Package  },
     { id: 'team',    label: t('settings.secTeam'),    Icon: Users    },
     { id: 'cars',    label: t('settings.secCars'),    Icon: Car      },
     { id: 'notif',   label: t('settings.secNotif'),   Icon: Bell     },
@@ -1394,6 +1632,7 @@ export default function SettingsPage({ shell }) {
           {active === 'company' && <SecCompany {...sectionProps} />}
           {active === 'locale'  && <SecLocale  {...sectionProps} />}
           {active === 'pricing' && <SecPricing t={t} />}
+          {active === 'rates'   && <SecRates t={t} />}
           {active === 'team'    && <SecTeam t={t} />}
           {active === 'cars'    && <SecCars t={t} />}
           {active === 'notif'   && <SecNotif t={t} />}

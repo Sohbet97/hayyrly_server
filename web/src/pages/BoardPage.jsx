@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useSelector } from 'react-redux'
 import { MapPin, ArrowRight } from 'lucide-react'
 import { usePageHeader } from '../components/shell/AdminShell.jsx'
-import { Avatar } from '../design/atoms.jsx'
+import { Avatar, OrderTypeBadge } from '../design/atoms.jsx'
 import { AssignDriverMenu } from '../components/orders/AssignDriverMenu.jsx'
 import { useTZ, STATUS } from '../design/tokens.js'
 import { useApi } from '../api/useApi.js'
@@ -19,6 +19,20 @@ const TRANSITIONS = {
   completed: [],
 }
 
+// Courier/cargo orders go arrived → picked_up → on_way (same as the driver app's
+// order:picked_up step); they can't skip the pickup.
+const PARCEL_TRANSITIONS = {
+  created:   ['accepted'],
+  accepted:  ['arrived'],
+  arrived:   ['picked_up'],
+  picked_up: ['on_way'],
+  on_way:    ['completed'],
+  completed: [],
+}
+
+const isParcel = (o) => o?.order_type === 'courier' || o?.order_type === 'cargo'
+const nextStatuses = (o) => ((isParcel(o) ? PARCEL_TRANSITIONS : TRANSITIONS)[o?.status] ?? [])
+
 export default function BoardPage({ shell }) {
   const lang = useSelector(state => state.ui.lang)
   const TZ = useTZ()
@@ -29,6 +43,7 @@ export default function BoardPage({ shell }) {
     { id: 'created',   dot: TZ.muted,  accent: TZ.muted,  soft: TZ.surface3  },
     { id: 'accepted',  dot: '#5B4FC9', accent: '#5B4FC9', soft: '#ECEAFB'    },
     { id: 'arrived',   dot: '#C98612', accent: '#C98612', soft: '#FCF1DA'    },
+    { id: 'picked_up', dot: TZ.orange, accent: TZ.orange, soft: TZ.orangeSoft },
     { id: 'on_way',    dot: TZ.navy,   accent: TZ.navy,   soft: TZ.navySoft  },
     { id: 'completed', dot: TZ.green,  accent: TZ.green,  soft: TZ.greenSoft },
   ]
@@ -46,7 +61,7 @@ export default function BoardPage({ shell }) {
   const [overCol, setOverCol] = useState(null)
 
   const draggedOrder = orders.find(o => o.id === dragId)
-  const dropTargets = draggedOrder ? (TRANSITIONS[draggedOrder.status] ?? []) : []
+  const dropTargets = draggedOrder ? nextStatuses(draggedOrder) : []
 
   function onDrop(colId) {
     setOverCol(null)
@@ -92,7 +107,6 @@ export default function BoardPage({ shell }) {
         {COLS.map(col => {
           const s        = STATUS[col.id]
           const items    = orders.filter(o => o.status === col.id)
-          const nexts    = TRANSITIONS[col.id] ?? []
           const isTarget = dragId != null && dropTargets.includes(col.id)
           const isOver   = overCol === col.id && isTarget
 
@@ -127,7 +141,8 @@ export default function BoardPage({ shell }) {
               }}>
                 {items.map(o => {
                   const driverName = o.driver_id ? `${o.driver_first_name ?? ''} ${o.driver_last_name ?? ''}`.trim() : null
-                  const canDrag = (TRANSITIONS[o.status] ?? []).length > 0
+                  const nexts   = nextStatuses(o)
+                  const canDrag = nexts.length > 0
                   return (
                     <div key={o.id}
                       draggable={canDrag}
@@ -143,8 +158,13 @@ export default function BoardPage({ shell }) {
                     }}>
                       {/* Header row */}
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <span style={{ fontFamily: TZ.mono, fontSize: 11, fontWeight: 700, color: TZ.muted }}>
-                          #{o.id}
+                        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ fontFamily: TZ.mono, fontSize: 11, fontWeight: 700, color: TZ.muted }}>
+                            #{o.id}
+                          </span>
+                          {!((o.order_type ?? 'ride') === 'ride' && (o.service_scope ?? 'city') === 'city') && (
+                            <OrderTypeBadge order={o} size="sm" showVehicle={false} />
+                          )}
                         </span>
                         <span style={{ fontFamily: TZ.mono, fontSize: 10.5, color: TZ.faint }}>
                           {new Date(o.created_at).toLocaleTimeString()}

@@ -15,6 +15,7 @@ const { initOrderSocket } = require('./socket/orderSocket');
 const { initSmsSocket }   = require('./socket/smsSocket');
 const { initSosSocket }   = require('./socket/sosSocket');
 const { initSupportSocket } = require('./socket/supportSocket');
+const { socketUserMiddleware, onSocketConnected } = require('./socket/auth');
 const smsService          = require('./service/smsService');
 const swaggerUi           = require('swagger-ui-express');
 const openapiSpec         = require('./docs/openapi');
@@ -46,6 +47,8 @@ const routes = {
     taksiRouter: require('./routes/Taksi/taksiRouter'),
     balanceRouter: require('./routes/balanceRouter'),
     orderRouter: require('./routes/order/orderRouter'),
+    parcelRouter: require('./routes/order/parcelRouter'),
+    intercityRouter: require('./routes/order/intercityRouter'),
     mapRouter:   require('./routes/mapRouter'),
     sosRouter:   require('./routes/sosRouter'),
     supportRouter: require('./routes/supportRouter'),
@@ -66,6 +69,8 @@ app.use('/api/taksi', routes.taksiRouter);
 app.use('/api/services', routes.serviceRouter);
 app.use('/api/balance', routes.balanceRouter);
 app.use('/api/orders', routes.orderRouter);
+app.use('/api/parcels', routes.parcelRouter);
+app.use('/api/intercity', routes.intercityRouter);
 app.use('/api/map', routes.mapRouter);
 app.use('/api/sos', routes.sosRouter);
 app.use('/api/support', routes.supportRouter);
@@ -149,7 +154,12 @@ app.use((err, req, res, next) => {
 const onlinePhones = new Set();
 smsService.init(io);
 
+// Mobile token → socket.data.user. Never refuses a connection (relays, the SMS gateway and
+// the admin panel connect without one); each mobile event checks it (socket/auth.js).
+io.use(socketUserMiddleware);
+
 io.on('connection', (socket) => {
+    onSocketConnected(socket);
     initTaxiSocket(io, socket);
     initOrderSocket(io, socket);
     initSmsSocket(io, socket);

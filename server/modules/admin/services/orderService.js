@@ -1,26 +1,14 @@
-const { sequelize, User, CityPricing } = require('../../../db');
+const { sequelize, User } = require('../../../db');
 const OrderModel = require('../../../models/Order/orderModel');
 const ApiError = require('../../../exceptions/api-error');
-
-const BASE_PRICE   = parseFloat(process.env.ORDER_BASE_PRICE)   || 10;
-const PRICE_PER_KM = parseFloat(process.env.ORDER_PRICE_PER_KM) || 2.5;
+const { computePrice } = require('../../../service/pricingService');
 
 class OrderService {
-    // Same formula as controller/order/orderController.js#getOrderPrice — kept in sync
-    // so a create-order price preview always matches what actually gets charged.
+    // Same formula as GET /api/orders/price (service/pricingService.js) so a
+    // create-order price preview always matches what actually gets charged.
+    // Operator orders are city rides.
     static async _computePrice(cityId, distanceKm) {
-        let basePrice = BASE_PRICE;
-        let pricePerKm = PRICE_PER_KM;
-
-        if (cityId) {
-            const pricing = await CityPricing.findOne({ where: { city_id: cityId }, raw: true });
-            if (pricing) {
-                basePrice = parseFloat(pricing.base_price);
-                pricePerKm = parseFloat(pricing.price_per_km);
-            }
-        }
-
-        return Math.round((basePrice + (distanceKm ?? 0) * pricePerKm) * 100) / 100;
+        return computePrice({ cityId, distanceKm, orderType: 'ride', serviceScope: 'city' });
     }
 
     // Operator-initiated order creation (call-center flow). Resolves/creates the
@@ -66,6 +54,7 @@ class OrderService {
             basePrice,
             source: 'operator',
             createdByAdminId: adminId,
+            cityId,
         });
 
         let assigned = false;
@@ -86,10 +75,13 @@ class OrderService {
                 CASE WHEN o.end_location IS NOT NULL THEN ST_Y(o.end_location::geometry) ELSE NULL END AS end_lat,
                 CASE WHEN o.end_location IS NOT NULL THEN ST_X(o.end_location::geometry) ELSE NULL END AS end_lng,
                 u.id AS client_id, u.full_name AS client_name, u.phone AS client_phone,
-                t.id AS driver_id, t.first_name AS driver_first_name, t.last_name AS driver_last_name, t.phone AS driver_phone
+                t.id AS driver_id, t.first_name AS driver_first_name, t.last_name AS driver_last_name, t.phone AS driver_phone,
+                oc.name_tm AS origin_city_name, dc.name_tm AS destination_city_name
             FROM app_data.taxi_orders o
             JOIN app_data.users u ON u.id = o.user_id
             LEFT JOIN app_data.taxies t ON t.id = o.taxi_id
+            LEFT JOIN app_data.cities oc ON oc.id = o.origin_city_id
+            LEFT JOIN app_data.cities dc ON dc.id = o.destination_city_id
             WHERE o.id = :orderId
         `, { replacements: { orderId }, type: sequelize.QueryTypes.SELECT });
 
@@ -119,6 +111,7 @@ class OrderService {
             SELECT
                 o.id, o.status, o.payment_type, o.base_price, o.waiting_price, o.total_price,
                 o.start_address, o.end_address, o.distance_km, o.created_at,
+                o.order_type, o.service_scope, o.tracking_code,
                 ST_Y(o.start_location::geometry) AS start_lat,
                 ST_X(o.start_location::geometry) AS start_lng,
                 CASE WHEN o.end_location IS NOT NULL THEN ST_Y(o.end_location::geometry) ELSE NULL END AS end_lat,

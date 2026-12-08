@@ -12,7 +12,7 @@ import { listOrders, assignDriver } from '../api/orders.js'
 import { getSocket, watchCity, unwatchCity, requestCityTaxis } from '../api/socket.js'
 import { useT } from '../i18n/useT.js'
 
-const ACTIVE_ORDER_STATUSES = ['created', 'on_way', 'arrived', 'accepted']
+const ACTIVE_ORDER_STATUSES = ['created', 'on_way', 'picked_up', 'arrived', 'accepted']
 
 export default function MapPage({ shell }) {
   const TZ = useTZ()
@@ -124,7 +124,7 @@ export default function MapPage({ shell }) {
 
   const FILTER_MATCH = {
     all:     () => true,
-    active:  s => ['on_way', 'arrived', 'accepted'].includes(s),
+    active:  s => ['on_way', 'picked_up', 'arrived', 'accepted'].includes(s),
     waiting: s => s === 'online',
     offline: s => s === 'offline',
   }
@@ -132,7 +132,7 @@ export default function MapPage({ shell }) {
 
   const online  = liveDrivers.filter(d => d.status !== 'offline').length
   const inTrip  = liveDrivers.filter(d => d.status === 'on_way').length
-  const active  = liveOrders.filter(o => ['on_way', 'arrived', 'accepted'].includes(o.status)).length
+  const active  = liveOrders.filter(o => ['on_way', 'picked_up', 'arrived', 'accepted'].includes(o.status)).length
   const pending = liveOrders.filter(o => o.status === 'created').length
 
   const driverOptions = liveDrivers.map(d => ({ id: d.id, name: d.name, online: d.status !== 'offline' }))

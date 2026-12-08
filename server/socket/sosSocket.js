@@ -6,8 +6,11 @@ function err(socket, message) {
 }
 
 // Client/driver triggers an emergency alert — persist + notify any admins watching.
+// Never refused for a missing login — an emergency must get through. userId comes from
+// the socket's token (null without one), not from the payload.
 async function handleSosTrigger(io, socket, data) {
-    const { orderId, userId, taxiId, phone, note, lat, lng } = data;
+    const { orderId, taxiId, phone, note, lat, lng } = data ?? {};
+    const userId = socket.data.user?.id ?? null;
 
     if (!phone || lat == null || lng == null) {
         return err(socket, 'phone, lat, lng are required');

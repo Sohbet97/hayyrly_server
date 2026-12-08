@@ -1,4 +1,4 @@
-import { api } from './client.js'
+import { api, getToken, setToken } from './client.js'
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
@@ -38,14 +38,22 @@ export function sendMessage(orderId, body) {
   return api.post(`/orders/${orderId}/messages`, { body })
 }
 
-// Reuses the existing (mobile-facing) PATCH /api/orders/:id/status endpoint —
-// the admin module doesn't duplicate order-mutation logic.
+// PATCH /api/orders/:id/status — outside /api/admin, but admin-only: the server
+// requires the panel's admin token (mobile apps change status over the socket).
 export async function updateOrderStatus(id, status, extra = {}) {
+  const token = getToken()
   const res = await fetch(`${API_BASE}/api/orders/${id}/status`, {
     method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
     body: JSON.stringify({ status, ...extra }),
   })
+  if (res.status === 401) {
+    setToken(null)
+    window.dispatchEvent(new Event('hayyrly:unauthorized'))
+  }
   const data = await res.json().catch(() => ({}))
   if (!res.ok || data.status === false) {
     throw new Error(data.message || `Request failed (${res.status})`)
@@ -53,8 +61,8 @@ export async function updateOrderStatus(id, status, extra = {}) {
   return data
 }
 
-// Assigning a driver from the admin panel is just accepting the order on
-// their behalf — same endpoint the driver app uses when it accepts a ride.
+// Assigning a driver from the admin panel is accepting the order on their behalf
+// (same guarded accept as the driver app's order:accept).
 export function assignDriver(id, taxiId) {
   return updateOrderStatus(id, 'accepted', { taxiId })
 }

@@ -49,6 +49,7 @@ export async function fetchRoute(coords) {
 
 function statusColor(s) {
   return s === 'offline' ? TZ.faint : s === 'on_way' ? TZ.navy
+       : s === 'picked_up' ? TZ.orange
        : s === 'arrived' ? TZ.amber : s === 'accepted' ? TZ.violet : TZ.green
 }
 
@@ -68,7 +69,7 @@ function makeEl(size, bg, emoji, focus = false) {
 }
 
 const STATUS_LABEL = {
-  on_way: 'Ýolda', arrived: 'Geldi', accepted: 'Kabul', created: 'Garaşýar',
+  on_way: 'Ýolda', picked_up: 'Ýük alyndy', arrived: 'Geldi', accepted: 'Kabul', created: 'Garaşýar',
   free: 'Boş', busy: 'Meşgul', online: 'Boş', offline: 'Oflaýn', completed: 'Tamamlandy',
 }
 
