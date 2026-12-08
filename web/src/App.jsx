@@ -4,6 +4,7 @@ import LoginPage from './auth/LoginPage.jsx'
 import { AdminLayout } from './components/shell/AdminShell.jsx'
 import MapPage from './pages/MapPage.jsx'
 import OrdersPage from './pages/OrdersPage.jsx'
+import OrderCreatePage from './pages/OrderCreatePage.jsx'
 import OrderDetailPage from './pages/OrderDetailPage.jsx'
 import BoardPage from './pages/BoardPage.jsx'
 import DriversPage from './pages/DriversPage.jsx'
@@ -43,11 +44,12 @@ export default function App() {
   const shell = { user, onLogout: logout, onUserUpdate: setUser }
 
   return (
-    <BrowserRouter>
+    <BrowserRouter basename={import.meta.env.BASE_URL}>
       <Routes>
         <Route element={<AdminLayout user={user} onLogout={logout} />}>
           <Route path="/map"       element={<MapPage       shell={shell} />} />
           <Route path="/orders"    element={<OrdersPage    shell={shell} />} />
+          <Route path="/orders/new" element={<OrderCreatePage shell={shell} />} />
           <Route path="/orders/:id" element={<OrderDetailPage shell={shell} />} />
           <Route path="/board"     element={<BoardPage     shell={shell} />} />
           <Route path="/drivers"   element={<DriversPage   shell={shell} />} />

@@ -1,4 +1,16 @@
 const TaksiModel = require('../../models/Taksi/taksiModel');
+const logger = require('../../utils/logger');
+const { parseWorkDirections, parseVehicleCategory } = require('../../config/orderTypes');
+
+// workDirections arrives from FormData as a repeated field, `a,b` or a JSON array string.
+// → { workDirections, vehicleCategory } (undefined = not sent) or { error }.
+function parseDriverWork(body) {
+    const directions = parseWorkDirections(body.workDirections ?? body['workDirections[]']);
+    if (directions.error) return { error: directions.error };
+    const category = parseVehicleCategory(body.vehicleCategory);
+    if (category.error) return { error: category.error };
+    return { workDirections: directions.value, vehicleCategory: category.value };
+}
 
 async function createNewTaksi(req,res) { 
     try {
@@ -27,9 +39,13 @@ async function createNewTaksi(req,res) {
             });
         }
 
+        const work = parseDriverWork(req.body);
+        if (work.error) return res.status(400).json({ status: false, message: work.error });
+
         const data = {
-            firstName, lastName, phone, birthday, userId, cityId, autoNumber, markaId, modelId, autoNumber, autoYear, isActive, 
-            avatar, carImage, taksiPark
+            firstName, lastName, phone, birthday, userId, cityId, autoNumber, markaId, modelId, autoNumber, autoYear, isActive,
+            avatar, carImage, taksiPark,
+            workDirections: work.workDirections, vehicleCategory: work.vehicleCategory,
         };
 
         const result = await TaksiModel.createNewTaksi({data});
@@ -39,13 +55,13 @@ async function createNewTaksi(req,res) {
             result
         });
     } catch (error) {
-        console.error('Error create New Taksi: ', error);
+        logger.error('Error create New Taksi', { error: error.message, stack: error.stack });
         return res.status(500).json({
             status: false,
             message: "Internal Server Error"
-        });        
+        });
     }
-    
+
 }
 
 async function getNearbyTaxis(req, res) {
@@ -125,9 +141,13 @@ async function updateTaksi(req,res) {
         const avatar = req.files?.avatar?.[0]?.savedPath ?? undefined;
         const carImage = req.files?.carImage?.[0]?.savedPath ?? undefined;
 
+        const work = parseDriverWork(req.body);
+        if (work.error) return res.status(400).json({ status: false, message: work.error });
+
         const newData = {
             firstName, lastName, phone, birthday, cityId, autoNumber, markaId, modelId, autoYear,
             avatar, carImage,
+            workDirections: work.workDirections, vehicleCategory: work.vehicleCategory,
         };
 
         const result = await TaksiModel.updateTaksi({ taksiId: id, newData });

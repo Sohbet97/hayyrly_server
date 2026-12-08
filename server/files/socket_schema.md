@@ -7,7 +7,30 @@
 
 ## Baglanyşyk (Connection)
 
-Her ulanyjy baglanandan soň `register` ibermeli:
+### Token (hökmany — mobil programmalar)
+
+Mobil programma `POST /api/users/verifyOtp`-den alan tokeni bilen baglanýar:
+
+```js
+const socket = io(URL, { auth: { token: "<verifyOtp token>" } })
+// ýa-da header: Authorization: Bearer <token>, ýa-da ?token=<token>
+```
+
+- Baglanyşyk hiç haçan ret edilmeýär (SMS relay, SMS gateway we admin panel tokensiz birikýär),
+  emma **her mobil event** login talap edýär. Tokensiz: `order:error` / `taxi:error` /
+  `support:error` → `"Login required: connect with auth: { token }"`.
+- Token iberilip, ýöne nädogry ýa-da möhleti geçen bolsa — birikenden soň:
+  `on("auth:error", { "message": "Invalid or expired token — log in again" })`.
+  Täzeden login edip, täze token bilen gaýtadan birikmeli.
+- Ulanyjy diňe öz maglumatlary bilen işläp bilýär: `userId` serwer tarapyndan tokenden alynýar
+  (payload-da başga `userId` iberilse — ýalňyşlyk), `taxi:register` diňe öz taksiňiz bilen,
+  `order:watch` / `chat:send` / `order:cancel` diňe öz sargydyňyz üçin.
+- `sos:trigger` tokensiz hem kabul edilýär (gyssagly ýagdaý), `userId` diňe tokenden.
+- Birikende ulanyjy `user:{id}` otagyna goşulýar (sürüji syýahatlary boýunça habarlar — 12-nji bölüm).
+
+### register (SMS relay enjamlary)
+
+SMS relay enjamy baglanandan soň `register` ibermeli (mobil programmalar üçin däl):
 
 ```json
 emit("register", {
@@ -21,14 +44,21 @@ Taksi sürüjisi goşmaça `taxi:register` ibermeli:
 ```json
 emit("taxi:register", {
   "taxiId": 1,
-  "cityId": 1
+  "cityId": 1,
+  "workDirections":  ["city_rides", "city_courier"],   // optional
+  "vehicleCategory": "van"                             // optional
 })
+// workDirections: "city_rides" | "city_courier" | "intercity_passengers" | "intercity_parcels"
+// vehicleCategory: "van" | "small_truck" | "large_truck" | null — ýük (cargo) sargytlary üçin
+// Iberilmese — sürüjiniň profilinden alynýar (PUT /api/taksi/:id); profilde-de ýok bolsa ["city_rides"].
 ```
 
 ```json
 on("taxi:registered", {
   "taxiId": 1,
-  "cityId": 1
+  "cityId": 1,
+  "workDirections":  ["city_rides", "city_courier"],
+  "vehicleCategory": "van"
 })
 ```
 
@@ -92,7 +122,7 @@ PASSENGER                        SERVER                         DRIVER
 ─────────────────────────────────────────────────────────────────────
 order:create ──────────────────► DB row döredilýär
               ◄────────────────── order:created (passenger-a)
-                                  order:new ────────────────────────► (ähli şäher taksi)
+                                  order:new ────────────────────────► (şu görnüşe hyzmat edýän taksiler)
 
               ◄──────────────────────────────── order:accept
 order:accepted ◄─────────────── status=accepted, taxi=busy
@@ -130,17 +160,52 @@ emit("order:create", {
 })
 // endAddress, endLat, endLng — optional (null bolup biler)
 // paymentType: "cash" | "balance" | "card"
+// basePrice — optional: iberilmese server hasaplaýar (GET /api/orders/price bilen deň)
 ```
+
+**Kurýer / ýük / şäherara meýdanlary** (hemmesi optional — iberilmese şäher içi taksi sargydy):
+
+| Meýdan | Görnüş | Haçan |
+|---|---|---|
+| `orderType` | `"ride"` \| `"courier"` \| `"cargo"` | default `"ride"` |
+| `serviceScope` | `"city"` \| `"intercity"` | default `"city"` |
+| `originCityId`, `destinationCityId` | int | intercity üçin hökmany; `cityId` = `originCityId` |
+| `scheduledAt` | ISO datetime | intercity, optional — bar bolsa `order:new` iberilmeýär, sargyt `GET /api/intercity/trips`-da görünýär |
+| `seatsCount` | int 1–50 | intercity ride, optional |
+| `receiverName` | string | courier/cargo, optional |
+| `receiverPhone` | string | courier üçin hökmany |
+| `parcelDescription` | string | courier/cargo, optional |
+| `weightKg` | number > 0 | cargo üçin hökmany |
+| `volumeM3` | number > 0 | cargo, optional |
+| `vehicleCategory` | `"van"` \| `"small_truck"` \| `"large_truck"` | cargo üçin hökmany |
+
+Courier we cargo sargytlaryna 8 sanly yzarlaýyş kody berilýär (`order:created` → `trackingCode`).
+Ony `GET /api/parcels/:trackingCode` bilen auth-syz barlap bolýar.
+`receiverPhone` bar bolsa, alyja SMS iberilýär: sargyt döredilende (kod bilen), `picked_up` we `delivered` wagtynda.
+
+**`order:new` kime gidýär:**
+
+| orderType / serviceScope | Sürüji |
+|---|---|
+| ride / city | `city_rides`, şol şäher |
+| courier / city | `city_courier`, şol şäher |
+| cargo / city | `vehicleCategory` gabat gelýän, şol şäher |
+| ride / intercity | `intercity_passengers`, `originCityId` şäheri |
+| courier / intercity | `intercity_parcels`, `originCityId` şäheri |
+| cargo / intercity | `intercity_parcels` + `vehicleCategory` gabat gelýän, `originCityId` şäheri |
+
+`scheduledAt` bar bolan intercity sargytlar iberilmeýär.
 
 **Passenger-a jogap:**
 ```json
 on("order:created", {
-  "orderId": 42,
-  "order":   { ...order object... }
+  "orderId":      42,
+  "trackingCode": "40517283",   // courier/cargo; ride üçin null
+  "order":        { ...order object... }
 })
 ```
 
-**Şäherdäki ähli taksilere:**
+**Şu sargyda hyzmat edýän taksilere:**
 ```json
 on("order:new", {
   "orderId":      42,
@@ -153,8 +218,20 @@ on("order:new", {
   "endLng":       58.4100,
   "distanceKm":   3.2,
   "paymentType":  "cash",
-  "basePrice":    12.0
+  "basePrice":    12.0,
+  "orderType":         "ride",
+  "serviceScope":      "city",
+  "cityId":            1,
+  "originCityId":      null,
+  "destinationCityId": null,
+  "scheduledAt":       null,
+  "seatsCount":        null,
+  "parcelDescription": null,
+  "weightKg":          null,
+  "volumeM3":          null,
+  "vehicleCategory":   null
 })
+// receiverName / receiverPhone bu ýerde ýok — diňe order:accepted-daky "order"-da.
 ```
 
 ---
@@ -210,6 +287,27 @@ on("order:on_way", {
 
 ---
 
+### 4a. Kurýer / ýük: ýük alyndy (Driver → Server)
+
+Diňe `courier` we `cargo` üçin. Tertip: `order:arrived` → **`order:picked_up`** → `order:on_way` → **`order:delivered`**.
+Bu sargytlarda `order:on_way` diňe `picked_up`-dan soň kabul edilýär; garaşma bahasy `arrived → picked_up` boýunça hasaplanýar.
+
+```json
+emit("order:picked_up", { "orderId": 42 })
+```
+
+**Ikisine-de:**
+```json
+on("order:picked_up", {
+  "orderId":        42,
+  "waitingSeconds": 240,
+  "waitingPrice":   0.5,
+  "order":          { ...order object... }
+})
+```
+
+---
+
 ### 5. GPS treki ibermek (Driver → Server) — ýolda wagty
 
 ```json
@@ -247,6 +345,27 @@ on("order:completed", {
 // totalPrice = basePrice + waitingPrice
 ```
 
+> Sargyt diňe bir gezek tamamlanýar: diňe bellenen sürüji, diňe `accepted` / `arrived` / `picked_up` / `on_way` ýagdaýynda.
+> Gaýtadan iberilse (iki gezek basylsa) `order:error` gelýär, komissiýa ikinji gezek alynmaýar.
+> Admin paneli (`PATCH /api/orders/:id/status` → `completed`) hem edil şu ädimleri ýerine ýetirýär.
+
+---
+
+### 6a. Kurýer / ýük: gowşuryldy (Driver → Server)
+
+`courier` we `cargo` sargytlary `order:complete` däl-de, şu bilen tamamlanýar (`order:complete` ret edilýär).
+Status `on_way` bolmaly. Server `delivered` ýazýar, soň sargydy `completed` edýär (töleg, komissiýa, baha bermek adaty ýaly).
+
+```json
+emit("order:delivered", { "orderId": 42 })
+```
+
+**Ikisine-de** (yzly-yzyna):
+```json
+on("order:delivered", { "orderId": 42, "totalPrice": 26.5, "order": { ...order object... } })
+on("order:completed", { "orderId": 42, "totalPrice": 26.5, "order": { ...order object... } })
+```
+
 ---
 
 ### 7. Ýatyrmak (Passenger ýa Driver → Server)
@@ -256,19 +375,28 @@ emit("order:cancel", {
   "orderId": 42,
   "cityId":  1
 })
-// cityId — driver ýatyrsa hökmany (täzeden şähere iberler)
+// cityId — optional: diňe migration 017-den öňki köne sargytlar üçin gerek
+// (täze sargytlarda şäher sargydyň özünde saklanýar)
 ```
 
 ```json
 on("order:cancelled", {
-  "orderId":     42,
-  "cancelledBy": "driver",
-  "order":       { ...order object... }
+  "orderId":      42,
+  "cancelledBy":  "driver",
+  "redispatched": true,
+  "order":        { ...order object... }
 })
 // cancelledBy: "user" | "driver"
+// redispatched: true — sargyt ýatyrylmady, täze sürüji gözlenýär (order.status = "created").
+//               Müşderi programmasy sargyt ekranyny ýapmaly däl, täzeden order:accepted garaşmaly.
 ```
 
-> Sürüji ýatyrsa, sargyt şäherdäki täksilere täzeden `order:new` hökmünde iberilýär.
+> **Sürüji ýatyrsa:**
+> - `accepted` ýa `arrived` ýagdaýynda — sargyt `created`-e gaýdýar (taxi_id = null, garaşma bahasy 0),
+>   şu görnüşe hyzmat edýän beýleki sürüjilere täzeden `order:new` iberilýär (ýatyran sürüjä däl).
+>   Meýilleşdirilen intercity sargyt `GET /api/intercity/trips`-a gaýdýar. Taryhda `cancelled_by_driver` → `created` ýazylýar.
+> - `picked_up` ýa `on_way` ýagdaýynda — sargyt `cancelled_by_driver` bilen gutarýar, täzeden iberilmeýär.
+> - Diňe sargyda bellenen sürüji ýatyryp bilýär. Gutaran sargydy (`completed`, `cancelled_*`, `rejected`) ýatyryp bolmaýar.
 
 ---
 
@@ -276,7 +404,7 @@ on("order:cancelled", {
 
 ```json
 emit("order:watch", { "orderId": 42 })
-// Ulanyjy oglan odata birikýär we ähli update-lary alýar
+// Diňe sargydyň müşderisi we oňa bellenen sürüji. Başgalaryna: order:error "Not your order"
 ```
 
 ---
@@ -287,13 +415,13 @@ emit("order:watch", { "orderId": 42 })
 
 ```json
 emit("chat:send", {
-  "orderId":    42,
-  "senderType": "client",
-  "senderId":   7,
-  "body":       "Salam, men gapyň öňünde"
+  "orderId": 42,
+  "body":    "Salam, men gapyň öňünde"
 })
-// senderType: "client" | "driver"  (admin bu event-i ulanyp bilmeýär)
-// senderId — ugradyjynyň users.id ýa-da taxies.id-si
+// Iberiji tokenden kesgitlenýär (senderType/senderId iberilse — hasaba alynmaýar):
+//   sargydyň müşderisi → sender_type "client", sender_id = users.id
+//   bellenen sürüji    → sender_type "driver", sender_id = taxies.id
+// Başgalar: order:error "Not your order"
 ```
 
 Sargyt otagyndaky ähliler alýar:
@@ -321,11 +449,10 @@ emit("support:watch", { "userId": 7 })
 
 ```json
 emit("support:send", {
-  "userId":   7,
   "message":  "Salam, kömek gerek",
   "photoUrl": null
 })
-// message ýa-da photoUrl-yň biri hökmany
+// message ýa-da photoUrl-yň biri hökmany; userId tokenden (iberilse — öz id-ňiz bolmaly)
 ```
 
 Ulanyja we `admin:support` otagyndaky adminlere ýaýradylýar:
@@ -351,14 +478,14 @@ on("support:message", {
 ```json
 emit("sos:trigger", {
   "orderId": 42,
-  "userId":  7,
   "taxiId":  1,
   "phone":   "+99361000000",
   "note":    "emergency",
   "lat":     37.9601,
   "lng":     58.3794
 })
-// orderId, userId, taxiId — optional (aktiw sargyt bolmasa hem iberilip bilner)
+// orderId, taxiId — optional (aktiw sargyt bolmasa hem iberilip bilner)
+// userId — tokenden (tokensiz hem kabul edilýär, onda null)
 // note — erkin tekst, mysal üçin: emergency, fire, police...
 ```
 
@@ -390,6 +517,33 @@ on("admin:registered", { "adminId": 1 })
 
 ---
 
+### 12. Sürüjileriň şäherara syýahatlary (driver-posted trips)
+
+Sürüji syýahat yglan edýär (meselem: ertir Mary → Aşgabat), müşderiler ýüzlenýär, sürüji
+tassyklaýar ýa-da ret edýär. Orun sany hasaplanmaýar. Hemme hereket REST arkaly
+(`/api/intercity/driver-trips…`, Swagger: tag *Intercity trips*); socket diňe habar berýär.
+
+Sürüji (taksi otagy `taxi:{taxiId}`, `taxi:register`-den soň):
+```json
+on("trip:response:new",       { "tripId": 5, "response": { "id": 7, "user_id": 3, "seats_count": 2, "pickup_address": "…", "status": "pending", … } })
+on("trip:response:withdrawn", { "tripId": 5, "responseId": 7 })
+```
+
+Müşderi (`user:{id}` otagy, tokenli birikende awtomatik):
+```json
+on("trip:response:confirmed", { "responseId": 7, "tripId": 5, "orderId": 500, "order": { …sargyt… } })
+on("trip:response:declined",  { "responseId": 7, "tripId": 5 })
+on("trip:response:cancelled", { "responseId": 7, "tripId": 5, "reason": "closed" | "trip_cancelled" })
+```
+
+Tassyklanan ýüzlenme adaty şäherara sargydyna öwrülýär — eýýäm şol sürüjä bellenen
+(`status: "accepted"`, `scheduled_at` = ugramak wagty). Mundan soň adaty akym:
+iki tarap hem `order:watch` bilen otaga goşulýar; sürüji `order:arrived` → `order:on_way` →
+`order:complete` (gatnawçy) ýa-da `order:picked_up` → `order:on_way` → `order:delivered` (posylka).
+Müşderi ýatyrsa — adaty `order:cancel`.
+
+---
+
 ## Ýalňyşlyk (Error)
 
 Islendik ýalňyşlykda:
@@ -407,7 +561,11 @@ on("sos:error", {
 })
 
 on("support:error", {
-  "message": "userId and (message or photoUrl) are required"
+  "message": "message or photoUrl is required"
+})
+
+on("auth:error", {
+  "message": "Invalid or expired token — log in again"
 })
 ```
 
@@ -420,10 +578,13 @@ on("support:error", {
 | `created`            | Döredildi, taksi gözlenýär        |
 | `accepted`           | Taksi kabul etdi, ýolda           |
 | `arrived`            | Taksi geldi, garaşýar             |
-| `on_way`             | Passenger mindi, ýolda            |
+| `picked_up`          | Ýük alyndy (courier/cargo)        |
+| `on_way`             | Passenger mindi / ýük ýolda       |
+| `delivered`          | Ýük gowşuryldy (courier/cargo; derrew `completed` bolýar) |
 | `completed`          | Tamamlandy                        |
 | `cancelled_by_user`  | Ulanyjy ýatyrdy                   |
 | `cancelled_by_driver`| Sürüji ýatyrdy                    |
+| `rejected`           | Admin ret etdi (taksi gözlenmezden öň) |
 
 ## Töleg usullary
 

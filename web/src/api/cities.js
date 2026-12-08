@@ -8,6 +8,10 @@ export function createCity(payload) {
   return api.post('/cities', payload)
 }
 
+export function updateCity(id, payload) {
+  return api.put(`/cities/${id}`, payload)
+}
+
 export function deleteCity(id) {
   return api.delete(`/cities/${id}`)
 }

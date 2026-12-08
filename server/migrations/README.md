@@ -22,6 +22,9 @@ psql "$DATABASE_URL" -f migrations/012_users_city.sql
 psql "$DATABASE_URL" -f migrations/013_support_messages.sql
 psql "$DATABASE_URL" -f migrations/014_pricing_commission.sql
 psql "$DATABASE_URL" -f migrations/015_balance_allow_negative.sql
+psql "$DATABASE_URL" -f migrations/016_order_source.sql
+psql "$DATABASE_URL" -f migrations/017_courier_cargo_intercity.sql
+psql "$DATABASE_URL" -f migrations/018_intercity_driver_trips.sql
 ```
 
 Or, using the discrete `DB_*` env vars already required by the app:

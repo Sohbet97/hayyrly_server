@@ -24,8 +24,20 @@ module.exports = (sequelize, DataTypes) => {
             },
         },
         // Real column is boolean ("belongs to a taxi park/fleet"), not the free-text
-        // fleet name that driver_applications.park holds — don't assign a string here.
-        park: { type: DataTypes.BOOLEAN },
+        // fleet name that driver_applications.park holds. Coerce here because callers
+        // (e.g. multipart form submissions) may send it as a non-boolean string, which
+        // Postgres rejects with "invalid input syntax for type boolean".
+        park: {
+            type: DataTypes.BOOLEAN,
+            set(value) {
+                if (value === undefined) return;
+                this.setDataValue('park', value === true || value === 'true' || value === '1' || value === 1);
+            },
+        },
+        // migrations/017 — which order kinds the driver takes (config/orderTypes.js
+        // WORK_DIRECTIONS) and, for cargo, the vehicle class. DB default {city_rides}.
+        work_directions: { type: DataTypes.ARRAY(DataTypes.TEXT) },
+        vehicle_category: { type: DataTypes.TEXT },
     }, {
         timestamps: false,
     });

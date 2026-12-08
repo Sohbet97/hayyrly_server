@@ -1,5 +1,48 @@
 import { useSelector } from 'react-redux'
-import { STATUS } from './tokens.js'
+import { STATUS, useTZ } from './tokens.js'
+import { useT } from '../i18n/useT.js'
+
+// ── Order type badge ──────────────────────────────────────────────────────────
+// orderType (ride | courier | cargo) + intercity marker + cargo vehicle.
+// A plain city ride is the default kind: with `quietRide` it renders as muted
+// text instead of a badge, so lists stay readable when most orders are rides.
+const KIND_COLORS = {
+  ride:    { c: 'navy',   bg: 'navySoft' },
+  courier: { c: 'violet', bg: 'violetSoft' },
+  cargo:   { c: 'orange', bg: 'orangeSoft' },
+}
+
+export function OrderTypeBadge({ order, quietRide = false, showVehicle = true, size = 'md' }) {
+  const TZ = useTZ()
+  const t = useT()
+  const type  = order?.order_type ?? 'ride'
+  const scope = order?.service_scope ?? 'city'
+  const fs = size === 'sm' ? 10.5 : 11.5
+
+  if (quietRide && type === 'ride' && scope === 'city') {
+    return <span style={{ fontFamily: TZ.sans, fontSize: fs + 0.5, color: TZ.muted }}>{t('orderKind.ride')}</span>
+  }
+
+  const col = KIND_COLORS[type] ?? KIND_COLORS.ride
+  const parts = [t(`orderKind.${type}`)]
+  if (showVehicle && type === 'cargo' && order?.vehicle_category) parts.push(t(`orderKind.${order.vehicle_category}`))
+
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+      <span style={{ padding: size === 'sm' ? '1px 7px' : '2px 8px', borderRadius: 999, background: TZ[col.bg],
+        color: TZ[col.c], fontFamily: TZ.sans, fontSize: fs, fontWeight: 700, whiteSpace: 'nowrap' }}>
+        {parts.join(' · ')}
+      </span>
+      {scope === 'intercity' && (
+        <span style={{ padding: size === 'sm' ? '1px 7px' : '2px 8px', borderRadius: 999, background: TZ.surface2,
+          border: `1px solid ${TZ.line}`, color: TZ.body, fontFamily: TZ.sans, fontSize: fs, fontWeight: 700,
+          whiteSpace: 'nowrap' }}>
+          {t('orderKind.intercity')}
+        </span>
+      )}
+    </span>
+  )
+}
 
 // ── Logo ──────────────────────────────────────────────────────────────────────
 import hayyrlyLogoSrc from '../assets/hayyrly-logo.png'
@@ -30,7 +73,9 @@ const PILL_CLS = {
   created:   { wrap: 'bg-surface-3 text-muted',       dot: 'bg-muted'   },
   accepted:  { wrap: 'bg-violet-soft text-violet',    dot: 'bg-violet'  },
   arrived:   { wrap: 'bg-amber-soft text-amber',      dot: 'bg-amber'   },
+  picked_up: { wrap: 'bg-orange-soft text-orange',    dot: 'bg-orange'  },
   on_way:    { wrap: 'bg-navy-soft text-navy',        dot: 'bg-navy'    },
+  delivered: { wrap: 'bg-green-soft text-green',      dot: 'bg-green'   },
   completed: { wrap: 'bg-green-soft text-green',      dot: 'bg-green'   },
   cancelled:           { wrap: 'bg-red-soft text-red', dot: 'bg-red'    },
   cancelled_by_user:   { wrap: 'bg-red-soft text-red', dot: 'bg-red'    },

@@ -47,13 +47,15 @@ This is a Node.js/Express real-time taxi dispatch backend for Turkmenistan (Hayy
 
 **Order lifecycle** (`socket/orderSocket.js`): order status transitions are persisted in `taxi_orders` and logged to `taxi_order_logs` inside a transaction. Waiting price is calculated from the `arrived→on_way` log timestamp gap (3 free minutes, then 0.5 TMT/min). See `files/socket_schema.md` for the full event reference.
 
-**OTP delivery** (`server.js` + `service/push.service.js`): PostgreSQL `LISTEN otp_channel` triggers on new OTP rows. If any phone is online via socket, a randomly-chosen connected device receives the encrypted OTP via socket; otherwise it falls back to FCM push. OTP payload is AES-256-GCM encrypted using `OTP_SECRET`.
+**OTP delivery** (`server.js` + `service/push.service.js`): PostgreSQL `LISTEN otp_channel` triggers on new OTP rows. `onlinePhones` / `device_tokens` track a pool of dedicated SMS-relay devices (each registered under its own SIM number via the `register` socket event), not end-user sessions. A random connected relay is picked and sent the encrypted OTP plus the real recipient's number via socket, so the relay can forward it as an actual SMS; if no relay is connected, FCM push is used to wake one up instead. OTP payload is AES-256-GCM encrypted using `OTP_SECRET`.
 
 **SMS gateway** (`service/smsService.js`): SMS messages are not sent via an HTTP API — they are forwarded as `sms:send` socket events to a connected gateway device in the `sms:gateway` room.
 
 ### Auth
 
-REST endpoints use Firebase ID tokens (`Authorization: Bearer <token>`), verified by `middleware/firebaseAuth.js`. Two variants: `verifyFirebaseToken` (blocks without token) and `optionalFirebaseToken` (passes through with `req.firebaseUser = null`).
+Mobile REST endpoints and socket events require the JWT that `POST /api/users/verifyOtp` returns (`{ id, phone }`, 30 days). The REST side uses `middleware/userAuth.js`: `userAuth` sets `req.user`, and helpers (`selfParam`, `ownTaxiParam`, `asSelf`, `orderAccess`) keep each user to their own data. On the socket, the token goes in `io(url, { auth: { token } })` and becomes `socket.data.user` (`socket/auth.js`). The connection itself is never refused, because SMS relays, the SMS gateway and the admin panel share the socket; each mobile event calls `requireUser`. Public exceptions: OTP send/verify, reference GETs (cities, cars, services), price, parcel tracking, map/route, `/api/otp/device`. SOS works with or without a token.
+
+The admin panel uses `middleware/adminAuth.js`: a JWT with `typ: 'admin'` from `/api/admin/auth/login`. A mobile token never passes admin auth, and an admin token never passes user auth. `middleware/firebaseAuth.js` is legacy and unused.
 
 ### Routing overview (base `/api`)
 

@@ -1,6 +1,6 @@
 const CityService = require('../services/cityService');
 const Validator = require('../../../utils/validator');
-const { createCitySchema } = require('../validators/city.schema');
+const { createCitySchema, updateCitySchema } = require('../validators/city.schema');
 const ApiError = require('../../../exceptions/api-error');
 
 class CityController {
@@ -18,6 +18,16 @@ class CityController {
 
             const result = await CityService.create(req.body);
             return res.status(201).json({ status: true, result });
+        } catch (e) { next(e); }
+    }
+
+    static async update(req, res, next) {
+        try {
+            const { isError, errors } = await Validator.validate(updateCitySchema, req.body);
+            if (isError) throw ApiError.BadRequest(null, errors);
+
+            const result = await CityService.update(req.params.id, req.body);
+            return res.status(200).json({ status: true, result });
         } catch (e) { next(e); }
     }
 

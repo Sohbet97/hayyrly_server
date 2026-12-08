@@ -5,6 +5,15 @@ function generateCode() {
     return String(Math.floor(100000 + Math.random() * 900000));
 }
 
+// Store review / QA accounts: these phones always accept TEST_OTP_CODE
+// regardless of the real code sent, so app-store reviewers aren't blocked
+// on live SMS/push delivery. Configured via env, empty by default.
+const TEST_OTP_PHONES = (process.env.TEST_OTP_PHONES || '')
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+const TEST_OTP_CODE = process.env.TEST_OTP_CODE || '12345';
+
 async function createNewCode(phone) {
     const code = generateCode();
 
@@ -32,6 +41,10 @@ async function createNewCode(phone) {
 }
 
 async function verifyCode(phone, code) {
+    if (TEST_OTP_PHONES.includes(phone) && code === TEST_OTP_CODE) {
+        return { id: null, phone, code, isTestBypass: true };
+    }
+
     const row = await OtpCode.findOne({
         where: {
             phone,

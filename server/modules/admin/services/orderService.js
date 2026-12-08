@@ -1,7 +1,71 @@
-const { sequelize } = require('../../../db');
+const { sequelize, User } = require('../../../db');
 const OrderModel = require('../../../models/Order/orderModel');
+const ApiError = require('../../../exceptions/api-error');
+const { computePrice } = require('../../../service/pricingService');
 
 class OrderService {
+    // Same formula as GET /api/orders/price (service/pricingService.js) so a
+    // create-order price preview always matches what actually gets charged.
+    // Operator orders are city rides.
+    static async _computePrice(cityId, distanceKm) {
+        return computePrice({ cityId, distanceKm, orderType: 'ride', serviceScope: 'city' });
+    }
+
+    // Operator-initiated order creation (call-center flow). Resolves/creates the
+    // client, recomputes price server-side (never trusts a client-supplied price),
+    // creates the order via the same OrderModel.createOrder used by the app flow,
+    // and optionally assigns a driver immediately. Dispatch broadcast is the
+    // controller's job (it has access to `io`).
+    static async create(payload, adminId) {
+        const { clientId, clientPhone, clientName, startAddress, endAddress,
+                startLat, startLng, endLat, endLng, distanceKm, cityId,
+                paymentType, taxiId } = payload;
+
+        if (!startAddress || startLat == null || startLng == null || !cityId) {
+            throw ApiError.BadRequest('startAddress, startLat, startLng, cityId are required');
+        }
+        if (!clientId && !(clientPhone && clientName)) {
+            throw ApiError.BadRequest('clientId, or clientPhone + clientName, is required');
+        }
+
+        let user;
+        if (clientId) {
+            user = await User.findByPk(clientId);
+            if (!user || user.role !== 'client') throw ApiError.NotFound('Client not found');
+        } else {
+            user = await User.findOne({ where: { phone: clientPhone } });
+            if (!user) {
+                user = await User.create({ phone: clientPhone, full_name: clientName, role: 'client', city_id: cityId });
+            }
+        }
+        if (user.is_blocked) throw ApiError.NotAllowed('This client has been blocked from placing orders');
+
+        const basePrice = await OrderService._computePrice(cityId, distanceKm);
+
+        let order = await OrderModel.createOrder({
+            userId: user.id,
+            startAddress,
+            endAddress: endAddress ?? null,
+            startLat, startLng,
+            endLat: endLat ?? null,
+            endLng: endLng ?? null,
+            distanceKm: distanceKm ?? 0,
+            paymentType: paymentType ?? 'cash',
+            basePrice,
+            source: 'operator',
+            createdByAdminId: adminId,
+            cityId,
+        });
+
+        let assigned = false;
+        if (taxiId) {
+            order = await OrderModel.updateOrderStatus(order.id, 'accepted', { taxiId });
+            assigned = true;
+        }
+
+        return { order, assigned, cityId, user };
+    }
+
     static async getById(orderId) {
         const [row] = await sequelize.query(`
             SELECT
@@ -11,10 +75,13 @@ class OrderService {
                 CASE WHEN o.end_location IS NOT NULL THEN ST_Y(o.end_location::geometry) ELSE NULL END AS end_lat,
                 CASE WHEN o.end_location IS NOT NULL THEN ST_X(o.end_location::geometry) ELSE NULL END AS end_lng,
                 u.id AS client_id, u.full_name AS client_name, u.phone AS client_phone,
-                t.id AS driver_id, t.first_name AS driver_first_name, t.last_name AS driver_last_name, t.phone AS driver_phone
+                t.id AS driver_id, t.first_name AS driver_first_name, t.last_name AS driver_last_name, t.phone AS driver_phone,
+                oc.name_tm AS origin_city_name, dc.name_tm AS destination_city_name
             FROM app_data.taxi_orders o
             JOIN app_data.users u ON u.id = o.user_id
             LEFT JOIN app_data.taxies t ON t.id = o.taxi_id
+            LEFT JOIN app_data.cities oc ON oc.id = o.origin_city_id
+            LEFT JOIN app_data.cities dc ON dc.id = o.destination_city_id
             WHERE o.id = :orderId
         `, { replacements: { orderId }, type: sequelize.QueryTypes.SELECT });
 
@@ -44,6 +111,7 @@ class OrderService {
             SELECT
                 o.id, o.status, o.payment_type, o.base_price, o.waiting_price, o.total_price,
                 o.start_address, o.end_address, o.distance_km, o.created_at,
+                o.order_type, o.service_scope, o.tracking_code,
                 ST_Y(o.start_location::geometry) AS start_lat,
                 ST_X(o.start_location::geometry) AS start_lng,
                 CASE WHEN o.end_location IS NOT NULL THEN ST_Y(o.end_location::geometry) ELSE NULL END AS end_lat,

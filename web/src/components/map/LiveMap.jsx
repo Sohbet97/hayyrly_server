@@ -49,6 +49,7 @@ export async function fetchRoute(coords) {
 
 function statusColor(s) {
   return s === 'offline' ? TZ.faint : s === 'on_way' ? TZ.navy
+       : s === 'picked_up' ? TZ.orange
        : s === 'arrived' ? TZ.amber : s === 'accepted' ? TZ.violet : TZ.green
 }
 
@@ -68,7 +69,7 @@ function makeEl(size, bg, emoji, focus = false) {
 }
 
 const STATUS_LABEL = {
-  on_way: 'Ýolda', arrived: 'Geldi', accepted: 'Kabul', created: 'Garaşýar',
+  on_way: 'Ýolda', picked_up: 'Ýük alyndy', arrived: 'Geldi', accepted: 'Kabul', created: 'Garaşýar',
   free: 'Boş', busy: 'Meşgul', online: 'Boş', offline: 'Oflaýn', completed: 'Tamamlandy',
 }
 
@@ -231,7 +232,7 @@ function applyDebugLayer(map, name) {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export default function LiveMap({ style, onReady, debugLayer = '', drivers = [], orders = [], selectedOrder = null, track = [], focusPoint = null }) {
+export default function LiveMap({ style, onReady, debugLayer = '', drivers = [], orders = [], selectedOrder = null, track = [], focusPoint = null, pickable = false, onPick = null }) {
   const containerRef = useRef(null)
   const mapRef = useRef(null)
   const debugRef = useRef(debugLayer)
@@ -241,6 +242,8 @@ export default function LiveMap({ style, onReady, debugLayer = '', drivers = [],
   const focusMarkerRef = useRef(null)
   const [error, setError] = useState(null)
   const [mapLoaded, setMapLoaded] = useState(false)
+  const pickRef = useRef({ pickable, onPick })
+  pickRef.current = { pickable, onPick }
 
   useEffect(() => {
     if (mapRef.current || !containerRef.current) return
@@ -259,11 +262,23 @@ export default function LiveMap({ style, onReady, debugLayer = '', drivers = [],
         })
         mapRef.current = map
         map.addControl(new maplibregl.NavigationControl(), 'top-right')
+        map.addControl(new maplibregl.GeolocateControl({
+          positionOptions: { enableHighAccuracy: true },
+          trackUserLocation: false,
+          showUserLocation: true,
+        }), 'top-right')
         map.on('error', e => { if (e?.error) console.warn('map:', e.error.message) })
         map.on('load', () => {
           applyDebugLayer(map, debugRef.current)
           setMapLoaded(true)
           onReady?.(map)
+        })
+        // Opt-in pick mode (used by the order-creation form to capture a pickup/
+        // drop-off point) — reads from a ref so the handler stays fresh without
+        // needing to be re-bound on every prop change.
+        map.on('click', e => {
+          const { pickable: p, onPick: cb } = pickRef.current
+          if (p && cb) cb(e.lngLat.lat, e.lngLat.lng)
         })
       })
       .catch(err => { if (!cancelled) setError(err.message || 'Karta ýüklenmedi') })
@@ -342,6 +357,12 @@ export default function LiveMap({ style, onReady, debugLayer = '', drivers = [],
     if (map.isStyleLoaded()) applyDebugLayer(map, debugLayer)
     else map.once('load', () => applyDebugLayer(map, debugLayer))
   }, [debugLayer])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapLoaded) return
+    map.getCanvas().style.cursor = pickable ? 'crosshair' : ''
+  }, [mapLoaded, pickable])
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', ...style }}>

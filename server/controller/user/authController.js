@@ -34,7 +34,7 @@ async function verificationOtp(req, res) {
             return res.status(400).json({ status: false, message: 'Invalid or expired code' });
         }
 
-        await AuthModel.deleteCode(otp.id);
+        if (otp.id) await AuthModel.deleteCode(otp.id);
 
         const user = await UserModel.getOrCreateUserByPhoneNumber(phone, null);
         const userId = user.id;

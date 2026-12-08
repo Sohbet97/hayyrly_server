@@ -1,5 +1,10 @@
 const redisClient      = require('../service/redisClient');
-const { sequelize }    = require('../db');
+const { sequelize, Taxi } = require('../db');
+const { taxiRooms }    = require('./dispatch');
+const { requireUser }  = require('./auth');
+const {
+    DEFAULT_WORK_DIRECTIONS, parseWorkDirections, parseVehicleCategory,
+} = require('../config/orderTypes');
 
 const FLUSH_INTERVAL_MS = 10_000; // писать в PG раз в 10 секунд
 
@@ -26,28 +31,68 @@ async function flushAndClearDebounce(taxiId) {
 }
 
 async function handleTaxiRegister(socket, data) {
-    const { taxiId, cityId } = data;
+    const user = requireUser(socket, 'taxi:error');
+    if (!user) return;
+
+    const { taxiId, cityId } = data ?? {};
 
     if (!taxiId || !cityId) {
         socket.emit('taxi:error', { message: 'taxiId and cityId are required' });
         return;
     }
 
-    socket.data.taxiId = taxiId;
-    socket.data.cityId = cityId;
-    socket.data.role   = 'taxi';
+    // The taxi must be the logged-in driver's own. Every later driver event
+    // (taxi:location, order:accept…) trusts socket.data.taxiId set here.
+    const taxi = await Taxi.findByPk(taxiId, { attributes: ['id', 'user_id', 'work_directions', 'vehicle_category'], raw: true });
+    if (!taxi || Number(taxi.user_id) !== user.id) {
+        socket.emit('taxi:error', { message: 'This taxi is not yours' });
+        return;
+    }
+
+    // workDirections / vehicleCategory: taken from the payload when sent (the app's
+    // current selection), otherwise from the driver's profile (PUT /api/taksi/:id).
+    const directionsIn = parseWorkDirections(data.workDirections);
+    if (directionsIn.error) return socket.emit('taxi:error', { message: directionsIn.error });
+    const categoryIn = parseVehicleCategory(data.vehicleCategory);
+    if (categoryIn.error) return socket.emit('taxi:error', { message: categoryIn.error });
+
+    const profile = taxi;
+    const workDirections  = directionsIn.value
+        ?? (profile?.work_directions?.length ? profile.work_directions : DEFAULT_WORK_DIRECTIONS);
+    const vehicleCategory = categoryIn.value !== undefined ? categoryIn.value : (profile?.vehicle_category ?? null);
+
+    // Re-register (city or directions changed): drop the previous dispatch rooms.
+    for (const room of socket.data.dispatchRooms ?? []) socket.leave(room);
+    if (socket.data.taxiId && String(socket.data.taxiId) !== String(taxiId)) {
+        socket.leave(`taxi:${socket.data.taxiId}`);
+    }
+    if (socket.data.cityId && String(socket.data.cityId) !== String(cityId)) {
+        socket.leave(`taxis:city:${socket.data.cityId}`);
+    }
+
+    const dispatchRooms = taxiRooms({ cityId, workDirections, vehicleCategory });
+
+    socket.data.taxiId          = taxiId;
+    socket.data.cityId          = cityId;
+    socket.data.role            = 'taxi';
+    socket.data.workDirections  = workDirections;
+    socket.data.vehicleCategory = vehicleCategory;
+    socket.data.dispatchRooms   = dispatchRooms;
 
     socket.join(`taxi:${taxiId}`);
-    socket.join(`taxis:city:${cityId}`); // order:new broadcasts go here
+    socket.join(`taxis:city:${cityId}`);
+    socket.join(dispatchRooms); // order:new is emitted to these (socket/dispatch.js)
 
     await redisClient.sAdd(`taxis:city:${cityId}`, `taxi_${taxiId}`);
     await redisClient.hSet(`taxi:${taxiId}:meta`, {
-        cityId:    String(cityId),
-        status:    'free',
+        cityId:          String(cityId),
+        status:          'free',
+        workDirections:  workDirections.join(','),
+        vehicleCategory: vehicleCategory ?? '',
     });
 
-    console.log(`🚕 Taxi ${taxiId} registered | city ${cityId}`);
-    socket.emit('taxi:registered', { taxiId, cityId });
+    console.log(`🚕 Taxi ${taxiId} registered | city ${cityId} | ${workDirections.join(',')}${vehicleCategory ? ` | ${vehicleCategory}` : ''}`);
+    socket.emit('taxi:registered', { taxiId, cityId, workDirections, vehicleCategory });
 }
 
 async function handleTaxiLocation(io, socket, data) {
@@ -126,7 +171,8 @@ async function handleTaxiStatus(io, socket, data) {
 
 // вернуть все такси города с их текущим состоянием из Redis
 async function handleGetTaxis(socket, data) {
-    const { cityId } = data;
+    if (!requireUser(socket, 'taxi:error')) return;
+    const { cityId } = data ?? {};
 
     if (!cityId) {
         socket.emit('taxi:error', { message: 'cityId is required' });
@@ -152,7 +198,8 @@ async function handleGetTaxis(socket, data) {
 }
 
 function handleClientWatch(socket, data) {
-    const { taxiId } = data;
+    if (!requireUser(socket, 'taxi:error')) return;
+    const { taxiId } = data ?? {};
 
     if (!taxiId) {
         socket.emit('taxi:error', { message: 'taxiId is required' });
@@ -172,7 +219,8 @@ function handleClientUnwatch(socket, data) {
 }
 
 function handleClientWatchCity(socket, data) {
-    const { cityId } = data;
+    if (!requireUser(socket, 'taxi:error')) return;
+    const { cityId } = data ?? {};
 
     if (!cityId) {
         socket.emit('taxi:error', { message: 'cityId is required' });
